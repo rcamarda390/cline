@@ -1,4 +1,11 @@
-import { bedrockDefaultModelId, bedrockModels, CLAUDE_SONNET_1M_SUFFIX } from "@shared/api"
+import {
+	BEDROCK_GPT5_REASONING_EFFORT_SUPPORTED,
+	bedrockDefaultModelId,
+	bedrockModels,
+	CLAUDE_SONNET_1M_SUFFIX,
+	getBedrockOpenAiGpt5DefaultReasoningEffort,
+	isBedrockOpenAiGpt5Model,
+} from "@shared/api"
 import BedrockData from "@shared/providers/bedrock.json"
 import type { Mode } from "@shared/storage/types"
 import { isClaudeOpusAdaptiveThinkingModel, resolveClaudeOpusAdaptiveThinking } from "@shared/utils/reasoning-support"
@@ -60,6 +67,8 @@ export const BedrockProvider = ({ showModelOptions, isPopup, currentMode }: Bedr
 		isClaudeOpusAdaptiveThinkingModel(modeFields.awsBedrockCustomModelBaseId)
 	const adaptiveThinkingDefaultEffort =
 		resolveClaudeOpusAdaptiveThinking(modeFields.reasoningEffort, modeFields.thinkingBudgetTokens).effort ?? "none"
+	const gpt5CapabilityModelId = modeFields.awsBedrockCustomSelected ? modeFields.awsBedrockCustomModelBaseId : selectedModelId
+	const showGpt5ReasoningEffort = BEDROCK_GPT5_REASONING_EFFORT_SUPPORTED && isBedrockOpenAiGpt5Model(gpt5CapabilityModelId)
 	const [awsEndpointSelected, setAwsEndpointSelected] = useState(!!apiConfiguration?.awsBedrockEndpoint)
 
 	// Region combobox state
@@ -514,6 +523,14 @@ export const BedrockProvider = ({ showModelOptions, isPopup, currentMode }: Bedr
 							defaultEffort={adaptiveThinkingDefaultEffort}
 							description="Use None to disable adaptive thinking. Higher effort increases response detail and token usage."
 							label="Adaptive Thinking"
+						/>
+					) : showGpt5ReasoningEffort ? (
+						<ReasoningEffortSelector
+							allowedEfforts={["none", "low", "medium", "high", "xhigh"] as const}
+							currentMode={currentMode}
+							defaultEffort={getBedrockOpenAiGpt5DefaultReasoningEffort(gpt5CapabilityModelId)}
+							description="None disables reasoning. Until you pick a value, nothing is sent and the model default (shown) applies. Higher effort uses more tokens."
+							label="Reasoning Effort"
 						/>
 					) : SUPPORTED_BEDROCK_THINKING_MODELS.includes(selectedModelId) ||
 						(modeFields.awsBedrockCustomSelected &&

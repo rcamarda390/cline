@@ -10,7 +10,17 @@ import {
 	InvokeModelWithResponseStreamCommand,
 } from "@aws-sdk/client-bedrock-runtime"
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers"
-import { type BedrockModelId, bedrockDefaultModelId, bedrockModels, CLAUDE_SONNET_1M_SUFFIX, type ModelInfo } from "@shared/api"
+import {
+	type BedrockModelId,
+	bedrockDefaultModelId,
+	BEDROCK_GPT5_REASONING_EFFORT_SUPPORTED,
+	bedrockModels,
+	CLAUDE_SONNET_1M_SUFFIX,
+	isBedrockOpenAiGpt5Model,
+	type ModelInfo,
+	withBedrockRegionPricing,
+} from "@shared/api"
+import { isOpenaiReasoningEffort, type OpenaiReasoningEffort } from "@shared/storage/types"
 import { isClaudeOpusAdaptiveThinkingModel, resolveClaudeOpusAdaptiveThinking } from "@shared/utils/reasoning-support"
 import { calculateApiCostOpenAI, calculateApiCostQwen } from "@utils/cost"
 import { ExtensionRegistryInfo } from "@/registry"
@@ -149,9 +159,19 @@ const JP_SUPPORTED_CRIS_MODELS = [
 	"anthropic.claude-haiku-4-5-20251001-v1:0",
 ]
 
-// OpenAI GPT-5.x on Bedrock Runtime (not GPT-OSS). Their bare IDs are not invocable in-region.
-export function isBedrockOpenAiGpt5Model(modelId: string): boolean {
-	return modelId.includes("openai.gpt-5")
+export { isBedrockOpenAiGpt5Model }
+
+// Returns the Converse additionalModelRequestFields for GPT-5.x reasoning effort, or undefined to send nothing.
+// Unset effort sends nothing (model default); "none" is sent explicitly so it really turns reasoning off.
+export function getBedrockOpenAiGpt5ReasoningFields(
+	reasoningEffort: string | undefined,
+	supported = BEDROCK_GPT5_REASONING_EFFORT_SUPPORTED,
+): { reasoning: { effort: OpenaiReasoningEffort } } | undefined {
+	const effort = reasoningEffort?.toLowerCase()
+	if (!supported || !isOpenaiReasoningEffort(effort)) {
+		return undefined
+	}
+	return { reasoning: { effort } }
 }
 
 // https://docs.anthropic.com/en/api/claude-on-amazon-bedrock
@@ -223,8 +243,8 @@ export class AwsBedrockHandler implements ApiHandler {
 	/**
 	 * Creates a streaming Converse request for OpenAI GPT-5.x models (gpt-5.4, gpt-5.6-*).
 	 * - No temperature/topP: OpenAI reasoning models only accept their defaults.
-	 * - Reasoning effort is not sent; the model's default effort applies (Converse field
-	 *   shape for effort is not documented on the AWS model cards).
+	 * - Reasoning effort goes in additionalModelRequestFields.reasoning.effort (see
+	 *   getBedrockOpenAiGpt5ReasoningFields); unset effort sends nothing so the model default applies.
 	 * - Converse rejects image blocks inside toolResult for these models, so they are
 	 *   replaced with a text note; images in user messages are kept.
 	 */
@@ -253,6 +273,7 @@ export class AwsBedrockHandler implements ApiHandler {
 		})) as Message[]
 		const systemMessages = systemPrompt ? [{ text: systemPrompt }] : undefined
 		const toolConfig = this.mapClineToolsToBedrockToolConfig(tools)
+		const reasoningFields = getBedrockOpenAiGpt5ReasoningFields(this.options.reasoningEffort)
 		const command = new ConverseStreamCommand({
 			modelId,
 			messages: formattedMessages,
@@ -261,6 +282,7 @@ export class AwsBedrockHandler implements ApiHandler {
 				maxTokens: model.info.maxTokens || 8192,
 			},
 			...(toolConfig ? { toolConfig } : {}),
+			...(reasoningFields ? { additionalModelRequestFields: reasoningFields } : {}),
 		})
 
 		yield* this.executeConverseStream(command, model.info)
@@ -297,6 +319,11 @@ export class AwsBedrockHandler implements ApiHandler {
 	}
 
 	getModel(): { id: string; info: ModelInfo } {
+		const model = this.getModelWithCommercialPricing()
+		return { id: model.id, info: withBedrockRegionPricing(model.info, this.getRegion()) }
+	}
+
+	private getModelWithCommercialPricing(): { id: string; info: ModelInfo } {
 		const modelId = this.options.apiModelId
 		if (modelId && modelId in bedrockModels) {
 			const id = modelId as BedrockModelId

@@ -94,6 +94,40 @@ export interface ModelInfo {
 	requiresNativeToolCalls?: boolean // Whether text/XML tool calls are unsupported and native tool calls must be used
 }
 
+// Bedrock-only extension; kept off ModelInfo because ModelInfo must match the OpenRouter proto shape exactly.
+export interface BedrockModelInfo extends ModelInfo {
+	// Prices that replace the top-level prices when the AWS region is GovCloud (us-gov-*).
+	govCloudPricing?: {
+		inputPrice: number
+		outputPrice: number
+		cacheReadsPrice?: number
+		tiers?: ModelInfo["tiers"]
+	}
+}
+
+// Returns Bedrock model info with GovCloud prices applied when the region is us-gov-*. Never mutates `info`.
+export function withBedrockRegionPricing(info: BedrockModelInfo, region?: string): ModelInfo {
+	if (!region?.startsWith("us-gov-") || !info.govCloudPricing) {
+		return info
+	}
+	const { govCloudPricing, ...commercial } = info
+	return { ...commercial, ...govCloudPricing }
+}
+
+// OpenAI GPT-5.x on Bedrock Runtime (not GPT-OSS). Their bare IDs are not invocable in-region.
+export function isBedrockOpenAiGpt5Model(modelId?: string): boolean {
+	return !!modelId?.includes("openai.gpt-5")
+}
+
+// Set to false if Bedrock rejects additionalModelRequestFields.reasoning for GPT-5.x (ValidationException):
+// then no effort field is sent for any setting and the webview hides the selector.
+export const BEDROCK_GPT5_REASONING_EFFORT_SUPPORTED = true
+
+// Effort the model applies when no reasoning effort is sent (AWS model cards): GPT-5.4 defaults to none.
+export function getBedrockOpenAiGpt5DefaultReasoningEffort(modelId?: string): "none" | "medium" {
+	return modelId?.includes("openai.gpt-5.4") ? "none" : "medium"
+}
+
 export interface OpenAiCompatibleModelInfo extends ModelInfo {
 	temperature?: number
 	isR1FormatRequired?: boolean
@@ -1292,13 +1326,18 @@ export const bedrockModels = {
 	},
 	// OpenAI GPT-5.x on Bedrock Runtime (Converse/ConverseStream). Bare IDs are not invocable in-region:
 	// use a geo/global inference profile (us-gov. in GovCloud) or an application inference profile ARN.
-	// Prices: AWS model cards, Standard tier, commercial in-region/geo, $/1M; long-context rate applies
-	// to the whole request once input exceeds 272K. Explicit prompt caching is Responses-API only, so
-	// supportsPromptCache is false; implicit cache reads are still billed at cacheReadsPrice.
+	// The model limit (1,050,000) is shared by input and output, so each entry keeps
+	// contextWindow + maxTokens <= 1,050,000 (Cline compacts at contextWindow - 40K and reserves maxTokens).
+	// Base entry = 272K (stays in the cheaper price tier); ":1m" entry = 900K (suffix stripped before sending).
+	// Prices: AWS model cards, Standard tier, $/1M; long-context rate applies to the whole request once
+	// input exceeds 272K. Explicit prompt caching is Responses-API only, so supportsPromptCache is false;
+	// implicit cache reads are still billed at cacheReadsPrice.
+	// shortcut: govCloudPricing values are owner-approved ESTIMATES (GovCloud US-West Mantle in-region rates used
+	// as a proxy; GPT-5.4 >272K gov rates unpublished: 2x input/cache, 1.5x output). Replace with confirmed rates.
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-luna.html
 	"openai.gpt-5.6-luna": {
 		maxTokens: 128_000,
-		contextWindow: 1_050_000,
+		contextWindow: 272_000,
 		supportsImages: true,
 		supportsPromptCache: false,
 		inputPrice: 0.22,
@@ -1308,13 +1347,47 @@ export const bedrockModels = {
 			{ contextWindow: 272_000, inputPrice: 0.22, outputPrice: 1.32, cacheReadsPrice: 0.022 },
 			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 0.44, outputPrice: 1.98, cacheReadsPrice: 0.044 },
 		],
+		govCloudPricing: {
+			inputPrice: 0.27,
+			outputPrice: 1.62,
+			cacheReadsPrice: 0.027,
+			tiers: [
+				{ contextWindow: 272_000, inputPrice: 0.27, outputPrice: 1.62, cacheReadsPrice: 0.027 },
+				{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 0.54, outputPrice: 2.43, cacheReadsPrice: 0.054 },
+			],
+		},
 		supportsGlobalEndpoint: true,
-		description: "OpenAI GPT-5.6 Luna (nano tier) via Bedrock Runtime Converse",
+		description: "OpenAI GPT-5.6 Luna (nano tier) via Bedrock Runtime Converse (272K context)",
+	},
+	"openai.gpt-5.6-luna:1m": {
+		maxTokens: 128_000,
+		contextWindow: 900_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		inputPrice: 0.22,
+		outputPrice: 1.32,
+		cacheReadsPrice: 0.022,
+		tiers: [
+			{ contextWindow: 272_000, inputPrice: 0.22, outputPrice: 1.32, cacheReadsPrice: 0.022 },
+			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 0.44, outputPrice: 1.98, cacheReadsPrice: 0.044 },
+		],
+		govCloudPricing: {
+			inputPrice: 0.27,
+			outputPrice: 1.62,
+			cacheReadsPrice: 0.027,
+			tiers: [
+				{ contextWindow: 272_000, inputPrice: 0.27, outputPrice: 1.62, cacheReadsPrice: 0.027 },
+				{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 0.54, outputPrice: 2.43, cacheReadsPrice: 0.054 },
+			],
+		},
+		supportsGlobalEndpoint: true,
+		description:
+			"OpenAI GPT-5.6 Luna (nano tier) via Bedrock Runtime Converse (900K context; long-context pricing above 272K input)",
 	},
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html
 	"openai.gpt-5.6-terra": {
 		maxTokens: 128_000,
-		contextWindow: 1_050_000,
+		contextWindow: 272_000,
 		supportsImages: true,
 		supportsPromptCache: false,
 		inputPrice: 2.2,
@@ -1324,14 +1397,47 @@ export const bedrockModels = {
 			{ contextWindow: 272_000, inputPrice: 2.2, outputPrice: 13.2, cacheReadsPrice: 0.22 },
 			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 4.4, outputPrice: 19.8, cacheReadsPrice: 0.44 },
 		],
+		govCloudPricing: {
+			inputPrice: 2.7,
+			outputPrice: 16.2,
+			cacheReadsPrice: 0.27,
+			tiers: [
+				{ contextWindow: 272_000, inputPrice: 2.7, outputPrice: 16.2, cacheReadsPrice: 0.27 },
+				{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 5.4, outputPrice: 24.3, cacheReadsPrice: 0.54 },
+			],
+		},
 		supportsGlobalEndpoint: true,
-		description: "OpenAI GPT-5.6 Terra (mini tier) via Bedrock Runtime Converse",
+		description: "OpenAI GPT-5.6 Terra (mini tier) via Bedrock Runtime Converse (272K context)",
+	},
+	"openai.gpt-5.6-terra:1m": {
+		maxTokens: 128_000,
+		contextWindow: 900_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		inputPrice: 2.2,
+		outputPrice: 13.2,
+		cacheReadsPrice: 0.22,
+		tiers: [
+			{ contextWindow: 272_000, inputPrice: 2.2, outputPrice: 13.2, cacheReadsPrice: 0.22 },
+			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 4.4, outputPrice: 19.8, cacheReadsPrice: 0.44 },
+		],
+		govCloudPricing: {
+			inputPrice: 2.7,
+			outputPrice: 16.2,
+			cacheReadsPrice: 0.27,
+			tiers: [
+				{ contextWindow: 272_000, inputPrice: 2.7, outputPrice: 16.2, cacheReadsPrice: 0.27 },
+				{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 5.4, outputPrice: 24.3, cacheReadsPrice: 0.54 },
+			],
+		},
+		supportsGlobalEndpoint: true,
+		description:
+			"OpenAI GPT-5.6 Terra (mini tier) via Bedrock Runtime Converse (900K context; long-context pricing above 272K input)",
 	},
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-54.html
-	// 1,050,000 tokens is shared between input and output for this model.
 	"openai.gpt-5.4": {
 		maxTokens: 128_000,
-		contextWindow: 1_050_000,
+		contextWindow: 272_000,
 		supportsImages: true,
 		supportsPromptCache: false,
 		inputPrice: 2.75,
@@ -1341,8 +1447,41 @@ export const bedrockModels = {
 			{ contextWindow: 272_000, inputPrice: 2.75, outputPrice: 16.5, cacheReadsPrice: 0.275 },
 			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 5.5, outputPrice: 24.75, cacheReadsPrice: 0.55 },
 		],
+		govCloudPricing: {
+			inputPrice: 3.375,
+			outputPrice: 20.25,
+			cacheReadsPrice: 0.3375,
+			tiers: [
+				{ contextWindow: 272_000, inputPrice: 3.375, outputPrice: 20.25, cacheReadsPrice: 0.3375 },
+				{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 6.75, outputPrice: 30.375, cacheReadsPrice: 0.675 },
+			],
+		},
 		supportsGlobalEndpoint: true,
-		description: "OpenAI GPT-5.4 via Bedrock Runtime Converse",
+		description: "OpenAI GPT-5.4 via Bedrock Runtime Converse (272K context)",
+	},
+	"openai.gpt-5.4:1m": {
+		maxTokens: 128_000,
+		contextWindow: 900_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		inputPrice: 2.75,
+		outputPrice: 16.5,
+		cacheReadsPrice: 0.275,
+		tiers: [
+			{ contextWindow: 272_000, inputPrice: 2.75, outputPrice: 16.5, cacheReadsPrice: 0.275 },
+			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 5.5, outputPrice: 24.75, cacheReadsPrice: 0.55 },
+		],
+		govCloudPricing: {
+			inputPrice: 3.375,
+			outputPrice: 20.25,
+			cacheReadsPrice: 0.3375,
+			tiers: [
+				{ contextWindow: 272_000, inputPrice: 3.375, outputPrice: 20.25, cacheReadsPrice: 0.3375 },
+				{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 6.75, outputPrice: 30.375, cacheReadsPrice: 0.675 },
+			],
+		},
+		supportsGlobalEndpoint: true,
+		description: "OpenAI GPT-5.4 via Bedrock Runtime Converse (900K context; long-context pricing above 272K input)",
 	},
 	"qwen.qwen3-235b-a22b-2507-v1:0": {
 		maxTokens: 131072,
@@ -1415,7 +1554,7 @@ export const bedrockModels = {
 		cacheWritesPrice: 0,
 		cacheReadsPrice: 0,
 	},
-} as const satisfies Record<string, ModelInfo>
+} as const satisfies Record<string, BedrockModelInfo>
 
 // OpenRouter
 // https://openrouter.ai/models?order=newest&supported_parameters=tools
