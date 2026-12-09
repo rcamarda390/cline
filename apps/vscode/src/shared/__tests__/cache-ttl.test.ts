@@ -1,6 +1,19 @@
 import { strict as assert } from "node:assert"
 import { describe, it } from "mocha"
-import { formatCacheCountdown, getCacheTimerState, getCacheTtl } from "../cache-ttl"
+import { calculateApiCostAnthropic } from "@utils/cost"
+import { anthropicModels } from "../api"
+import {
+	formatCacheCountdown,
+	getCacheTimerState,
+	getCacheTtl,
+	resolvePromptCache1hPreference,
+	supportsPromptCache1h,
+	withPromptCache1hPricing,
+} from "../cache-ttl"
+import {
+	convertApiConfigurationToProto,
+	convertProtoToApiConfiguration,
+} from "../proto-conversions/models/api-configuration-conversion"
 import type { ClineMessage } from "../ExtensionMessage"
 
 const req = (ts: number, data: Record<string, unknown>): ClineMessage => ({
@@ -109,5 +122,70 @@ describe("formatCacheCountdown", () => {
 		assert.equal(formatCacheCountdown(65), "1:05")
 		assert.equal(formatCacheCountdown(300), "5:00")
 		assert.equal(formatCacheCountdown(3600), "1:00:00")
+	})
+})
+
+describe("1-hour prompt cache helpers", () => {
+	it("supports 1h on Anthropic, Vertex Claude and only newer Bedrock Claude models", () => {
+		assert.equal(supportsPromptCache1h("anthropic", "claude-haiku-4-5-20251001"), true)
+		assert.equal(supportsPromptCache1h("vertex", "claude-sonnet-4-6"), true)
+		assert.equal(supportsPromptCache1h("vertex", "gemini-3-pro"), false)
+		for (const id of [
+			"anthropic.claude-sonnet-5-5",
+			"anthropic.claude-opus-4-5-20251101-v1:0",
+			"anthropic.claude-sonnet-4-6:1m",
+			"anthropic.claude-haiku-4-5-20251001-v1:0",
+			"anthropic.claude-fable-5-2",
+		]) {
+			assert.equal(supportsPromptCache1h("bedrock", id), true, id)
+		}
+		for (const id of [
+			"anthropic.claude-sonnet-4-5-20250929-v1:0",
+			"anthropic.claude-sonnet-4-20250514-v1:0",
+			"anthropic.claude-opus-4-1-20250805-v1:0",
+			"anthropic.claude-3-7-sonnet-20250219-v1:0",
+			"amazon.nova-pro-v1:0",
+		]) {
+			assert.equal(supportsPromptCache1h("bedrock", id), false, id)
+		}
+		assert.equal(supportsPromptCache1h("openrouter", "anthropic/claude-sonnet-5"), false)
+	})
+
+	it("reports a 1h TTL only when the setting is on and supported", () => {
+		assert.deepEqual(getCacheTtl("anthropic", "claude-sonnet-4-6", true), { seconds: 3600, approx: false })
+		assert.equal(getCacheTtl("anthropic", "claude-sonnet-4-6", false)?.seconds, 300)
+		assert.equal(getCacheTtl("bedrock", "anthropic.claude-sonnet-4-20250514-v1:0", true)?.seconds, 300)
+		assert.equal(getCacheTtl("openai-native", "gpt-5.6-sol", true)?.seconds, 1800)
+	})
+
+	it("resolves the preference with the same plan/act split as prompt caching", () => {
+		const config = { usePromptCache1h: true, planModeUsePromptCache1h: false, actModeUsePromptCache1h: true }
+		assert.equal(resolvePromptCache1hPreference(config, "plan", false), true)
+		assert.equal(resolvePromptCache1hPreference(config, "plan", true), false)
+		assert.equal(resolvePromptCache1hPreference(config, "act", true), true)
+		assert.equal(resolvePromptCache1hPreference({}, "act", false), false)
+		assert.equal(resolvePromptCache1hPreference(undefined, "act", false), false)
+	})
+
+	it("bills 1h cache writes at 2x input, including tiers", () => {
+		const base = anthropicModels["claude-sonnet-4-6:1m"]
+		const info = withPromptCache1hPricing(base)
+		assert.equal(info.cacheWritesPrice, base.inputPrice! * 2)
+		assert.equal(info.cacheReadsPrice, base.cacheReadsPrice)
+		assert.deepEqual(
+			info.tiers?.map((t) => t.cacheWritesPrice),
+			base.tiers?.map((t) => t.inputPrice! * 2),
+		)
+		// 100k written at 1h on Sonnet 4.6 ($3 input): 100k * $6 / 1M = $0.60
+		const sonnet = withPromptCache1hPricing(anthropicModels["claude-sonnet-4-6"])
+		assert.ok(Math.abs(calculateApiCostAnthropic(sonnet, 0, 0, 100_000, 0) - 0.6) < 1e-9)
+	})
+
+	it("round-trips the 1h settings through the proto conversion", () => {
+		const config = { usePromptCache1h: true, planModeUsePromptCache1h: false, actModeUsePromptCache1h: true }
+		const roundTripped = convertProtoToApiConfiguration(convertApiConfigurationToProto(config))
+		assert.equal(roundTripped.usePromptCache1h, true)
+		assert.equal(roundTripped.planModeUsePromptCache1h, false)
+		assert.equal(roundTripped.actModeUsePromptCache1h, true)
 	})
 })

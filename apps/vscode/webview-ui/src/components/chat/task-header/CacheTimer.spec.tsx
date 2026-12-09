@@ -48,6 +48,26 @@ describe("CacheTimer", () => {
 		expect(screen.getByTestId("cache-timer").textContent).toContain("cold ~$0.34")
 	})
 
+	it("uses a 60-minute countdown and 2x input rebuild price with the 1-hour cache", () => {
+		const messages = [req(START, { cacheReads: 90_000, cacheWrites: 10_000, cost: 0.05 })]
+		render(
+			<CacheTimer
+				cacheReadsPrice={0.3}
+				cacheWritesPrice={3.75}
+				inputPrice={3}
+				messages={messages}
+				modelId="claude-sonnet-5-5"
+				provider="anthropic"
+				usePromptCache1h
+			/>,
+		)
+		expect(screen.getByTestId("cache-timer").textContent).toContain("1:00:00")
+		act(() => {
+			vi.advanceTimersByTime(3_601_000)
+		})
+		expect(screen.getByTestId("cache-timer").textContent).toContain("cold ~$0.57")
+	})
+
 	it("shows the in-flight marker without a countdown", () => {
 		const messages = [req(START - 10_000, { cacheReads: 500, cacheWrites: 0, cost: 0.01 }), req(START, {})]
 		render(<CacheTimer messages={messages} modelId="claude-sonnet-5-5" provider="anthropic" />)

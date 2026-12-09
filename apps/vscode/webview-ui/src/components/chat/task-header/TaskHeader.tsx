@@ -1,4 +1,5 @@
 import { MessageTimestamp } from "../MessageTimestamp"
+import { resolvePromptCache1hPreference } from "@shared/cache-ttl"
 import { ClineMessage } from "@shared/ExtensionMessage"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import React, { useCallback, useLayoutEffect, useMemo, useState } from "react"
@@ -60,6 +61,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 		expandTaskHeader: isTaskExpanded,
 		setExpandTaskHeader: setIsTaskExpanded,
 		environment,
+		planActSeparateModelsSetting,
 	} = useExtensionState()
 
 	const [isHighlightedTextExpanded, setIsHighlightedTextExpanded] = useState(false)
@@ -95,6 +97,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 
 	// Simplified computed values
 	const { selectedProvider, selectedModelId, selectedModelInfo } = normalizeApiConfiguration(apiConfiguration, mode)
+	const usePromptCache1h = resolvePromptCache1hPreference(apiConfiguration, mode, planActSeparateModelsSetting)
 	const modeFields = getModeSpecificFields(apiConfiguration, mode)
 
 	const isCostAvailable =
@@ -176,9 +179,11 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 						<CacheTimer
 							cacheReadsPrice={selectedModelInfo?.cacheReadsPrice}
 							cacheWritesPrice={selectedModelInfo?.cacheWritesPrice}
+							inputPrice={selectedModelInfo?.inputPrice}
 							messages={clineMessages}
 							modelId={selectedModelId}
 							provider={selectedProvider}
+							usePromptCache1h={usePromptCache1h}
 						/>
 						{isCostAvailable && (
 							<div

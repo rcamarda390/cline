@@ -291,8 +291,7 @@ describe("AwsBedrockHandler", () => {
 
 	describe("Nemotron native tool calling", () => {
 		it("should preserve an inference-profile ARN and emit a complete native execute_command call", async () => {
-			const profileArn =
-				"arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:application-inference-profile/test-profile"
+			const profileArn = "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:application-inference-profile/test-profile"
 			const handler = new AwsBedrockHandler({
 				...mockOptions,
 				apiModelId: profileArn,
@@ -355,10 +354,7 @@ describe("AwsBedrockHandler", () => {
 			input.toolConfig?.tools?.should.have.length(1)
 			const toolSpec = input.toolConfig?.tools?.[0]?.toolSpec
 			should.exist(toolSpec)
-			;(toolSpec as any).inputSchema.json.required.should.deepEqual([
-				"command",
-				"requires_approval",
-			])
+			;(toolSpec as any).inputSchema.json.required.should.deepEqual(["command", "requires_approval"])
 
 			results.should.have.length(1)
 			results[0].type.should.equal("tool_calls")
@@ -527,7 +523,8 @@ describe("AwsBedrockHandler", () => {
 				gov.cacheReadsPrice!.should.equal(cacheP)
 				gov.tiers![1].should.containDeep({ inputPrice: inLong, outputPrice: outLong, cacheReadsPrice: cacheLong })
 				gov.contextWindow!.should.equal(bedrockModels[id].contextWindow)
-				const commercial = new AwsBedrockHandler({ ...mockOptions, apiModelId: id, awsRegion: "us-east-1" }).getModel().info
+				const commercial = new AwsBedrockHandler({ ...mockOptions, apiModelId: id, awsRegion: "us-east-1" }).getModel()
+					.info
 				commercial.should.equal(bedrockModels[id])
 				JSON.stringify(bedrockModels[id]).should.equal(before)
 			}
@@ -552,7 +549,11 @@ describe("AwsBedrockHandler", () => {
 		})
 
 		it("strips :1m before sending non-custom IDs and passes custom ARNs through unchanged", async () => {
-			const nonCustom = new AwsBedrockHandler({ ...mockOptions, apiModelId: "openai.gpt-5.4:1m", awsRegion: "us-gov-west-1" })
+			const nonCustom = new AwsBedrockHandler({
+				...mockOptions,
+				apiModelId: "openai.gpt-5.4:1m",
+				awsRegion: "us-gov-west-1",
+			})
 			;(await nonCustom.getModelId()).should.equal("us-gov.openai.gpt-5.4:1m")
 			const sent = capture(nonCustom, [{ messageStop: { stopReason: "end_turn" } }])
 			await collectGeneratorResults(nonCustom.createMessage("sys", [{ role: "user", content: "hi" }]))
@@ -680,7 +681,8 @@ describe("AwsBedrockHandler", () => {
 						return {
 							stream: {
 								[Symbol.asyncIterator]: () => ({
-									next: async () => (queue.length ? { value: queue.shift(), done: false } : { value: undefined, done: true }),
+									next: async () =>
+										queue.length ? { value: queue.shift(), done: false } : { value: undefined, done: true },
 									return: async () => {
 										onReturn?.()
 										return { value: undefined, done: true }
@@ -731,7 +733,7 @@ describe("AwsBedrockHandler", () => {
 
 		it("keeps ordinary text and a legitimate quoted invoke example intact", async () => {
 			const chunks = [
-				textChunk("Example: <invoke name=\"a\"></invoke>\n"),
+				textChunk('Example: <invoke name="a"></invoke>\n'),
 				textChunk(`${CLOSER} ${CLOSER}`),
 				textChunk(" done <inv"),
 				textChunk("oke> end"),
@@ -739,16 +741,14 @@ describe("AwsBedrockHandler", () => {
 			const { handler } = makeHandler("nvidia.nemotron-super-3-120b", chunks)
 			const { out, error } = await run(handler)
 			should.not.exist(error)
-			out.map((c) => c.text).join("").should.containEql("done <invoke> end")
+			out.map((c) => c.text)
+				.join("")
+				.should.containEql("done <invoke> end")
 		})
 
 		it("resets detector state between blocks and responses", async () => {
 			const nineteen = CLOSER.repeat(19)
-			const chunks = [
-				textChunk(nineteen),
-				{ contentBlockStop: { contentBlockIndex: 0 } },
-				textChunk(nineteen, 1),
-			]
+			const chunks = [textChunk(nineteen), { contentBlockStop: { contentBlockIndex: 0 } }, textChunk(nineteen, 1)]
 			const first = makeHandler("nvidia.nemotron-super-3-120b", chunks)
 			should.not.exist((await run(first.handler)).error)
 			should.not.exist((await run(first.handler)).error)
@@ -768,8 +768,16 @@ describe("AwsBedrockHandler", () => {
 			const { out, error } = await run(handler)
 			should.not.exist(error)
 			const calls = out.filter((c) => c.type === "tool_calls").map((c) => c.tool_call.function)
-			calls.filter((c) => c.id === "t1").map((c) => c.arguments).join("").should.equal('{"path":"x.mjs"}')
-			calls.filter((c) => c.id === "t2").map((c) => c.arguments).join("").should.equal('{"path":"."}')
+			calls
+				.filter((c) => c.id === "t1")
+				.map((c) => c.arguments)
+				.join("")
+				.should.equal('{"path":"x.mjs"}')
+			calls
+				.filter((c) => c.id === "t2")
+				.map((c) => c.arguments)
+				.join("")
+				.should.equal('{"path":"."}')
 		})
 
 		it("does not apply the guard to non-Nemotron models", async () => {
@@ -832,6 +840,87 @@ describe("AwsBedrockHandler", () => {
 			command.input.additionalModelRequestFields.thinking.should.deepEqual({ type: "adaptive" })
 			command.input.additionalModelRequestFields.output_config.should.deepEqual({ effort: "medium" })
 			should.not.exist(command.input.inferenceConfig.temperature)
+		})
+	})
+
+	describe("1-hour prompt cache", () => {
+		const profileArn = "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:application-inference-profile/cache-profile"
+
+		async function captureCommand(options: Partial<AwsBedrockHandlerOptions>) {
+			const handler = new AwsBedrockHandler({ ...mockOptions, awsBedrockUsePromptCache: true, ...options })
+			let capturedCommand: any
+			handler["executeConverseStream"] = async function* (command: any) {
+				capturedCommand = command
+			}
+			const messages = [
+				{ role: "user" as const, content: "first" },
+				{ role: "assistant" as const, content: "reply" },
+				{ role: "user" as const, content: "second" },
+			]
+			const generator = handler["createAnthropicMessage"]("system", messages, "model", handler.getModel(), false)
+			for await (const _ of generator) {
+				// drain
+			}
+			return { command: capturedCommand, handler }
+		}
+
+		const cachePoints = (command: any) => [
+			...command.input.system.filter((b: any) => b.cachePoint).map((b: any) => b.cachePoint),
+			...command.input.messages.flatMap((m: any) =>
+				m.content.filter((b: any) => b.cachePoint).map((b: any) => b.cachePoint),
+			),
+		]
+
+		it("sends ttl 1h on every cache point when enabled for a supported Claude model", async () => {
+			const { command } = await captureCommand({ apiModelId: "anthropic.claude-sonnet-5-5", usePromptCache1h: true })
+			const points = cachePoints(command)
+			points.length.should.equal(3)
+			for (const point of points) {
+				point.should.deepEqual({ type: "default", ttl: "1h" })
+			}
+		})
+
+		it("omits ttl when the setting is off", async () => {
+			const { command } = await captureCommand({ apiModelId: "anthropic.claude-sonnet-5-5", usePromptCache1h: false })
+			for (const point of cachePoints(command)) {
+				point.should.deepEqual({ type: "default" })
+			}
+		})
+
+		it("omits ttl for Claude models Bedrock does not allow 1h on", async () => {
+			const { command } = await captureCommand({
+				apiModelId: "anthropic.claude-sonnet-4-20250514-v1:0",
+				usePromptCache1h: true,
+			})
+			cachePoints(command).length.should.equal(3)
+			for (const point of cachePoints(command)) {
+				point.should.deepEqual({ type: "default" })
+			}
+		})
+
+		it("uses the custom profile's base model to decide 1h support", async () => {
+			const { command } = await captureCommand({
+				apiModelId: profileArn,
+				awsBedrockCustomSelected: true,
+				awsBedrockCustomModelBaseId: "anthropic.claude-opus-5-5",
+				usePromptCache1h: true,
+			})
+			for (const point of cachePoints(command)) {
+				point.should.deepEqual({ type: "default", ttl: "1h" })
+			}
+		})
+
+		it("bills cache writes at 2x input while 1h is active", () => {
+			const base = new AwsBedrockHandler({ ...mockOptions, apiModelId: "anthropic.claude-sonnet-5-5" }).getModel().info
+			const on = new AwsBedrockHandler({
+				...mockOptions,
+				apiModelId: "anthropic.claude-sonnet-5-5",
+				awsBedrockUsePromptCache: true,
+				usePromptCache1h: true,
+			}).getModel().info
+			on.cacheWritesPrice!.should.equal(base.inputPrice! * 2)
+			on.cacheReadsPrice!.should.equal(base.cacheReadsPrice!)
+			on.inputPrice!.should.equal(base.inputPrice!)
 		})
 	})
 

@@ -2,13 +2,14 @@ import { Tool as AnthropicTool } from "@anthropic-ai/sdk/resources/index"
 import { AnthropicVertex } from "@anthropic-ai/vertex-sdk"
 import { FunctionDeclaration as GoogleTool } from "@google/genai"
 import { CLAUDE_SONNET_1M_SUFFIX, getVertexCustomModelInfo, ModelInfo, vertexDefaultModelId, vertexModels } from "@shared/api"
+import { supportsPromptCache1h, withPromptCache1hPricing } from "@shared/cache-ttl"
 import { isClaudeOpusAdaptiveThinkingModel, resolveClaudeOpusAdaptiveThinking } from "@shared/utils/reasoning-support"
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
 import { ClineStorageMessage } from "@/shared/messages/content"
 import { ClineTool } from "@/shared/tools"
 import { ApiHandler, CommonApiHandlerOptions } from "../"
 import { withRetry } from "../retry"
-import { sanitizeAnthropicMessages } from "../transform/anthropic-format"
+import { ephemeralCacheControl, sanitizeAnthropicMessages } from "../transform/anthropic-format"
 import { ApiStream } from "../transform/stream"
 import { GeminiHandler } from "./gemini"
 
@@ -23,6 +24,7 @@ interface VertexHandlerOptions extends CommonApiHandlerOptions {
 	ulid?: string
 	reasoningEffort?: string
 	usePromptCache?: boolean
+	usePromptCache1h?: boolean
 }
 
 export class VertexHandler implements ApiHandler {
@@ -67,9 +69,7 @@ export class VertexHandler implements ApiHandler {
 					projectId: this.options.vertexProjectId,
 					// https://cloud.google.com/vertex-ai/generative-ai/docs/partner-models/use-claude#regions
 					region: this.options.vertexRegion,
-					...(this.options.vertexRegion === "global"
-						? { baseURL: "https://aiplatform.googleapis.com/v1" }
-						: {}),
+					...(this.options.vertexRegion === "global" ? { baseURL: "https://aiplatform.googleapis.com/v1" } : {}),
 					defaultHeaders: externalHeaders,
 				})
 			} catch (error: any) {
@@ -120,10 +120,10 @@ export class VertexHandler implements ApiHandler {
 		// Tools are available only when native tools are enabled.
 		const nativeToolsOn = tools?.length ? tools?.length > 0 : false
 
-		const anthropicMessages = sanitizeAnthropicMessages(
-			messages,
-			Boolean(this.options.usePromptCache && model.info.supportsPromptCache),
-		)
+		const promptCacheOn = Boolean(this.options.usePromptCache && model.info.supportsPromptCache)
+		// One TTL for every breakpoint: 1h entries must precede 5m ones, so mixing is avoided entirely.
+		const cacheTtl = this.isPromptCache1hActive() ? "1h" : undefined
+		const anthropicMessages = sanitizeAnthropicMessages(messages, promptCacheOn, cacheTtl)
 
 		const requestBody: Record<string, unknown> = {
 			model: modelId,
@@ -134,8 +134,7 @@ export class VertexHandler implements ApiHandler {
 				{
 					text: systemPrompt,
 					type: "text",
-					cache_control:
-						this.options.usePromptCache && model.info.supportsPromptCache ? { type: "ephemeral" } : undefined,
+					cache_control: promptCacheOn ? ephemeralCacheControl(cacheTtl) : undefined,
 				},
 			],
 			messages: anthropicMessages,
@@ -273,7 +272,24 @@ export class VertexHandler implements ApiHandler {
 		}
 	}
 
+	/** True when 1-hour cache breakpoints are sent (setting on, prompt caching on, Claude model). */
+	private isPromptCache1hActive(): boolean {
+		const model = this.getBaseModel()
+		return Boolean(
+			this.options.usePromptCache &&
+				this.options.usePromptCache1h &&
+				model.info.supportsPromptCache &&
+				supportsPromptCache1h("vertex", model.id),
+		)
+	}
+
 	getModel(): { id: string; info: ModelInfo } {
+		const model = this.getBaseModel()
+		// 1h cache writes cost 2x input instead of 1.25x; reflect that in the cost calculation.
+		return this.isPromptCache1hActive() ? { id: model.id, info: withPromptCache1hPricing(model.info) } : model
+	}
+
+	private getBaseModel(): { id: string; info: ModelInfo } {
 		const modelId = this.options.apiModelId
 		if (modelId && modelId in vertexModels) {
 			const id = modelId as keyof typeof vertexModels

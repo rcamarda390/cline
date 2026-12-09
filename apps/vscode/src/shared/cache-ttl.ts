@@ -1,4 +1,6 @@
+import type { ApiConfiguration, ModelInfo } from "./api"
 import type { ClineMessage } from "./ExtensionMessage"
+import type { Mode } from "./storage/types"
 
 /**
  * Prompt-cache time-to-live as Cline sends requests today.
@@ -9,6 +11,7 @@ export interface CacheTtl {
 	approx: boolean
 }
 
+const ONE_HOUR: CacheTtl = { seconds: 3600, approx: false }
 const FIVE_MINUTES: CacheTtl = { seconds: 300, approx: false }
 const FIVE_MINUTES_APPROX: CacheTtl = { seconds: 300, approx: true }
 const THIRTY_MINUTES: CacheTtl = { seconds: 1800, approx: false }
@@ -27,11 +30,69 @@ function getOpenAiGptTtl(modelId: string): CacheTtl | undefined {
 }
 
 /**
+ * Bedrock accepts `cachePoint.ttl: "1h"` only for these Claude models (AWS prompt-caching model table);
+ * older models reject the field with a ValidationException.
+ */
+const BEDROCK_1H_TTL_MODEL_PATTERN =
+	/claude-(?:fable|mythos)|claude-(?:opus|sonnet|haiku)-5|claude-opus-4-[5-9]|claude-sonnet-4-[6-9]|claude-haiku-4-5/i
+
+/**
+ * Whether Cline can send 1-hour prompt-cache breakpoints for this provider/model.
+ * Scope: Anthropic direct, Vertex (Claude), Bedrock (Claude models that support it).
+ */
+export function supportsPromptCache1h(provider: string | undefined, modelId: string | undefined): boolean {
+	const id = modelId ?? ""
+	switch (provider) {
+		case "anthropic":
+			return true
+		case "vertex":
+			return isClaudeModel(id)
+		case "bedrock":
+			return BEDROCK_1H_TTL_MODEL_PATTERN.test(id)
+		default:
+			return false
+	}
+}
+
+/** Resolves the "Use 1-hour prompt cache" preference for a mode (mirrors the usePromptCache plan/act split). */
+export function resolvePromptCache1hPreference(
+	configuration: ApiConfiguration | undefined,
+	mode: Mode,
+	planActSeparateModelsSetting: boolean | undefined,
+): boolean {
+	const value = planActSeparateModelsSetting
+		? mode === "plan"
+			? configuration?.planModeUsePromptCache1h
+			: configuration?.actModeUsePromptCache1h
+		: configuration?.usePromptCache1h
+	return value === true
+}
+
+/**
+ * Model info with cache-write prices replaced by the 1-hour rate (2x base input; 5m writes are 1.25x).
+ * Cline uses one TTL for every breakpoint in a request, so all cache writes are billed at this rate.
+ */
+export function withPromptCache1hPricing(info: ModelInfo): ModelInfo {
+	return {
+		...info,
+		cacheWritesPrice: info.inputPrice !== undefined ? info.inputPrice * 2 : info.cacheWritesPrice,
+		tiers: info.tiers?.map((tier) => ({
+			...tier,
+			cacheWritesPrice: tier.inputPrice !== undefined ? tier.inputPrice * 2 : tier.cacheWritesPrice,
+		})),
+	}
+}
+
+/**
  * Returns the prompt-cache TTL for a provider/model, or undefined when the provider
  * documents none (Gemini implicit, DeepSeek, xAI, Mistral, GLM/Z.ai, LM Studio, ...).
+ * `use1h` reflects the "Use 1-hour prompt cache" setting; it applies only where supported.
  */
-export function getCacheTtl(provider: string | undefined, modelId: string | undefined): CacheTtl | undefined {
+export function getCacheTtl(provider: string | undefined, modelId: string | undefined, use1h = false): CacheTtl | undefined {
 	const id = modelId ?? ""
+	if (use1h && supportsPromptCache1h(provider, id)) {
+		return ONE_HOUR
+	}
 	switch (provider) {
 		case "anthropic":
 			return FIVE_MINUTES

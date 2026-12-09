@@ -281,4 +281,62 @@ describe("AnthropicHandler", () => {
 			should(requestBody.temperature).equal(undefined)
 		})
 	})
+	describe("1-hour prompt cache", () => {
+		async function captureRequest(usePromptCache1h: boolean | undefined) {
+			const handler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-sonnet-4-6",
+				usePromptCache: true,
+				usePromptCache1h,
+			})
+			const standardCreate = sinon.stub().resolves(createAsyncIterable())
+			sinon.stub(handler as unknown as { ensureClient: () => unknown }, "ensureClient").returns({
+				messages: { create: standardCreate },
+				beta: { messages: { _client: {}, create: sinon.stub().resolves(createAsyncIterable()) } },
+			})
+			const messages = [
+				{ role: "user" as const, content: "first" },
+				{ role: "assistant" as const, content: "reply" },
+				{ role: "user" as const, content: "second" },
+			]
+			for await (const _chunk of handler.createMessage("system prompt", messages)) {
+			}
+			return { body: standardCreate.firstCall.args[0] as Record<string, any>, handler }
+		}
+
+		const cacheControls = (body: Record<string, any>) => [
+			body.system[0].cache_control,
+			...body.messages.flatMap((m: any) =>
+				Array.isArray(m.content) ? m.content.filter((b: any) => b.cache_control).map((b: any) => b.cache_control) : [],
+			),
+		]
+
+		it("puts ttl 1h on the system and message breakpoints when enabled", async () => {
+			const { body } = await captureRequest(true)
+			const controls = cacheControls(body)
+			controls.length.should.equal(3)
+			for (const control of controls) {
+				control.should.deepEqual({ type: "ephemeral", ttl: "1h" })
+			}
+		})
+
+		it("keeps the default 5m breakpoints when disabled", async () => {
+			const { body } = await captureRequest(false)
+			for (const control of cacheControls(body)) {
+				control.should.deepEqual({ type: "ephemeral" })
+			}
+		})
+
+		it("prices cache writes at 2x input only while 1h is active", async () => {
+			const base = anthropicModels["claude-sonnet-4-6"]
+			const on = new AnthropicHandler({ apiModelId: "claude-sonnet-4-6", usePromptCache: true, usePromptCache1h: true })
+			on.getModel().info.cacheWritesPrice!.should.equal(base.inputPrice! * 2)
+			const cacheOff = new AnthropicHandler({
+				apiModelId: "claude-sonnet-4-6",
+				usePromptCache: false,
+				usePromptCache1h: true,
+			})
+			cacheOff.getModel().info.should.equal(base)
+		})
+	})
 })
