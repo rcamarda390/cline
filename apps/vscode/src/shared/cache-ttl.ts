@@ -54,6 +54,24 @@ export function supportsPromptCache1h(provider: string | undefined, modelId: str
 	}
 }
 
+/**
+ * Whether "Keep cache warm while idle" can run: Claude models on providers whose handler resends the
+ * request with max_tokens 1 (Anthropic, Vertex, Bedrock Converse). The handler still skips it when thinking is on.
+ */
+export function supportsCacheKeepWarm(provider: string | undefined, modelId: string | undefined): boolean {
+	const id = modelId ?? ""
+	switch (provider) {
+		case "anthropic":
+			return true
+		case "vertex":
+			return isClaudeModel(id)
+		case "bedrock":
+			return /claude/i.test(id)
+		default:
+			return false
+	}
+}
+
 /** Resolves the "Use 1-hour prompt cache" preference for a mode (mirrors the usePromptCache plan/act split). */
 export function resolvePromptCache1hPreference(
 	configuration: ApiConfiguration | undefined,
@@ -127,6 +145,8 @@ export interface LastApiReqInfo {
 	 * getCacheTimerState also checks for a trailing partial message.
 	 */
 	inFlight: boolean
+	/** Keep-warm pings recorded on this request (see ClineCacheKeepAliveInfo). */
+	keepAlive?: { pings: number; cap: number; lastTs: number }
 }
 
 /**
@@ -140,7 +160,13 @@ export function findLastApiRequests(messages: ClineMessage[]): { last?: LastApiR
 		if (message.type !== "say" || message.say !== "api_req_started" || !message.text) {
 			continue
 		}
-		let parsed: { cacheReads?: unknown; cacheWrites?: unknown; cost?: unknown; cancelReason?: unknown }
+		let parsed: {
+			cacheReads?: unknown
+			cacheWrites?: unknown
+			cost?: unknown
+			cancelReason?: unknown
+			keepAlive?: { pings?: unknown; cap?: unknown; lastTs?: unknown }
+		}
 		try {
 			parsed = JSON.parse(message.text)
 		} catch {
@@ -151,6 +177,15 @@ export function findLastApiRequests(messages: ClineMessage[]): { last?: LastApiR
 			cacheReads: typeof parsed.cacheReads === "number" ? parsed.cacheReads : 0,
 			cacheWrites: typeof parsed.cacheWrites === "number" ? parsed.cacheWrites : 0,
 			inFlight: parsed.cost === undefined && parsed.cancelReason === undefined,
+		}
+		const keepAlive = parsed.keepAlive
+		if (
+			keepAlive &&
+			typeof keepAlive.pings === "number" &&
+			typeof keepAlive.cap === "number" &&
+			typeof keepAlive.lastTs === "number"
+		) {
+			info.keepAlive = { pings: keepAlive.pings, cap: keepAlive.cap, lastTs: keepAlive.lastTs }
 		}
 		if (!last) {
 			last = info
@@ -172,6 +207,8 @@ export interface CacheTimerState {
 	cachedTokens: number
 	/** Estimated extra cost (USD) to rewrite the cached prefix once it is cold. */
 	rebuildCost?: number
+	/** Keep-warm pings sent since the last request, and the cap. */
+	keepAlive?: { pings: number; cap: number }
 }
 
 /** Below this many seconds the chip switches to the "expiring" warning. */
@@ -211,8 +248,9 @@ export function getCacheTimerState(params: {
 		return { kind: "inflight", cachedTokens, rebuildCost }
 	}
 
-	// Timer runs from request start: conservative, since the provider refreshes on hit at processing time.
-	const remainingSeconds = Math.max(0, Math.ceil((last.ts + ttl.seconds * 1000 - now) / 1000))
+	// Timer runs from request (or keep-warm ping) start: conservative, since the provider refreshes on hit at processing time.
+	const refreshedAt = Math.max(last.ts, last.keepAlive?.lastTs ?? 0)
+	const remainingSeconds = Math.max(0, Math.ceil((refreshedAt + ttl.seconds * 1000 - now) / 1000))
 	let kind: CacheTimerKind
 	if (remainingSeconds <= 0) {
 		kind = "cold"
@@ -221,7 +259,9 @@ export function getCacheTimerState(params: {
 	} else {
 		kind = "warm"
 	}
-	return { kind, remainingSeconds, cachedTokens, rebuildCost }
+	const keepAlive =
+		last.keepAlive && last.keepAlive.pings > 0 ? { pings: last.keepAlive.pings, cap: last.keepAlive.cap } : undefined
+	return { kind, remainingSeconds, cachedTokens, rebuildCost, keepAlive }
 }
 
 /** Formats seconds as m:ss (or h:mm:ss for >= 1 hour). */

@@ -62,6 +62,25 @@ export function getApiMetrics(messages: ClineMessage[]): ApiMetrics {
 				if (typeof cost === "number") {
 					result.totalCost += cost
 				}
+				// Keep-warm pings are recorded on the request they kept warm.
+				const keepAlive = parsedData.keepAlive
+				if (keepAlive && typeof keepAlive === "object") {
+					if (typeof keepAlive.tokensIn === "number") {
+						result.totalTokensIn += keepAlive.tokensIn
+					}
+					if (typeof keepAlive.tokensOut === "number") {
+						result.totalTokensOut += keepAlive.tokensOut
+					}
+					if (typeof keepAlive.cacheWrites === "number") {
+						result.totalCacheWrites = (result.totalCacheWrites ?? 0) + keepAlive.cacheWrites
+					}
+					if (typeof keepAlive.cacheReads === "number") {
+						result.totalCacheReads = (result.totalCacheReads ?? 0) + keepAlive.cacheReads
+					}
+					if (typeof keepAlive.cost === "number") {
+						result.totalCost += keepAlive.cost
+					}
+				}
 			} catch {
 				// Ignore JSON parse errors
 			}

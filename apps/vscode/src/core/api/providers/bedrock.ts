@@ -29,6 +29,14 @@ import type { ClineStorageMessage } from "@/shared/messages/content"
 import { Logger } from "@/shared/services/Logger"
 import type { ClineTool } from "@/shared/tools"
 import type { ApiHandler, CommonApiHandlerOptions } from "../"
+import {
+	type CacheKeepAliveHandler,
+	type CacheKeepAliveUsage,
+	collectKeepAliveUsage,
+	isClaudeThinkingEnabled,
+	KEEP_ALIVE_MAX_TOKENS,
+	type KeepAliveRequestOverrides,
+} from "../cache-keepalive"
 import { withRetry } from "../retry"
 import { InvokeCloserGuard } from "./invoke-closer-guard"
 import { convertToR1Format } from "../transform/r1-format"
@@ -46,6 +54,7 @@ export interface AwsBedrockHandlerOptions extends CommonApiHandlerOptions {
 	awsUseGlobalInference?: boolean
 	awsBedrockUsePromptCache?: boolean
 	usePromptCache1h?: boolean
+	promptCacheKeepWarm?: boolean
 	awsUseProfile?: boolean
 	awsProfile?: string
 	awsBedrockEndpoint?: string
@@ -181,7 +190,7 @@ export function getBedrockOpenAiGpt5ReasoningFields(
 }
 
 // https://docs.anthropic.com/en/api/claude-on-amazon-bedrock
-export class AwsBedrockHandler implements ApiHandler {
+export class AwsBedrockHandler implements ApiHandler, CacheKeepAliveHandler {
 	private options: AwsBedrockHandlerOptions
 
 	constructor(options: AwsBedrockHandlerOptions) {
@@ -244,6 +253,51 @@ export class AwsBedrockHandler implements ApiHandler {
 
 		// Default: Use Anthropic Converse API for all Anthropic models
 		yield* this.createAnthropicMessage(systemPrompt, messages, modelId, model, enable1mContextWindow, tools)
+	}
+
+	getCacheKeepAliveTtlSeconds(): number | undefined {
+		const model = this.getModel()
+		const rawModelId = this.options.apiModelId || model.id
+		const modelId = rawModelId.endsWith(CLAUDE_SONNET_1M_SUFFIX)
+			? rawModelId.slice(0, -CLAUDE_SONNET_1M_SUFFIX.length)
+			: rawModelId
+		const baseModelId =
+			(this.options.awsBedrockCustomSelected ? this.options.awsBedrockCustomModelBaseId : modelId) || modelId
+		if (
+			!this.options.promptCacheKeepWarm ||
+			!this.options.awsBedrockUsePromptCache ||
+			// Only the Claude (Converse) path sets cache points that a ping can refresh.
+			!/claude/i.test(baseModelId) ||
+			isClaudeThinkingEnabled(baseModelId, model.info, this.options.thinkingBudgetTokens, this.options.reasoningEffort)
+		) {
+			return undefined
+		}
+		return this.isPromptCache1hActive() ? 3600 : 300
+	}
+
+	async keepCacheWarm(
+		systemPrompt: string,
+		messages: ClineStorageMessage[],
+		tools: ClineTool[] | undefined,
+		abortSignal: AbortSignal,
+	): Promise<CacheKeepAliveUsage> {
+		const rawModelId = await this.getModelId()
+		const modelId = rawModelId.endsWith(CLAUDE_SONNET_1M_SUFFIX)
+			? rawModelId.slice(0, -CLAUDE_SONNET_1M_SUFFIX.length)
+			: rawModelId
+		const model = this.getModel()
+		return collectKeepAliveUsage(
+			this.createAnthropicMessage(
+				systemPrompt,
+				messages,
+				modelId,
+				model,
+				rawModelId.endsWith(CLAUDE_SONNET_1M_SUFFIX),
+				tools,
+				{ maxTokens: KEEP_ALIVE_MAX_TOKENS, abortSignal },
+			),
+			model.info,
+		)
 	}
 
 	/**
@@ -778,10 +832,11 @@ export class AwsBedrockHandler implements ApiHandler {
 		command: ConverseStreamCommand,
 		modelInfo: ModelInfo,
 		invokeGuard?: InvokeCloserGuard,
+		abortSignal?: AbortSignal,
 	): ApiStream {
 		try {
 			const client = await this.getBedrockClient()
-			const response = await client.send(command)
+			const response = await client.send(command, abortSignal ? { abortSignal } : undefined)
 
 			if (response.stream) {
 				// Buffer content by contentBlockIndex to handle multi-block responses correctly
@@ -1082,6 +1137,7 @@ export class AwsBedrockHandler implements ApiHandler {
 		model: { id: string; info: ModelInfo },
 		enable1mContextWindow: boolean,
 		tools?: ClineTool[],
+		keepAlive?: KeepAliveRequestOverrides,
 	): ApiStream {
 		// Format messages for Anthropic model using unified formatter
 		const formattedMessages = this.formatMessagesForConverseAPI(messages)
@@ -1121,7 +1177,10 @@ export class AwsBedrockHandler implements ApiHandler {
 			modelId: modelId,
 			messages: messagesWithCache,
 			system: systemMessages,
-			inferenceConfig: this.getInferenceConfig(model.info, "anthropic", modelId),
+			inferenceConfig: {
+				...this.getInferenceConfig(model.info, "anthropic", modelId),
+				...(keepAlive ? { maxTokens: keepAlive.maxTokens } : {}),
+			},
 			...(toolConfig ? { toolConfig } : {}),
 			additionalModelRequestFields: {
 				// Add thinking configuration as per LangChain documentation
@@ -1143,7 +1202,7 @@ export class AwsBedrockHandler implements ApiHandler {
 		})
 
 		// Execute the streaming request using unified handler
-		yield* this.executeConverseStream(command, model.info)
+		yield* this.executeConverseStream(command, model.info, undefined, keepAlive?.abortSignal)
 	}
 
 	/**

@@ -8,6 +8,14 @@ import { buildExternalBasicHeaders } from "@/services/EnvUtils"
 import { ClineStorageMessage } from "@/shared/messages/content"
 import { ClineTool } from "@/shared/tools"
 import { ApiHandler, CommonApiHandlerOptions } from "../"
+import {
+	type CacheKeepAliveHandler,
+	type CacheKeepAliveUsage,
+	collectKeepAliveUsage,
+	isClaudeThinkingEnabled,
+	KEEP_ALIVE_MAX_TOKENS,
+	type KeepAliveRequestOverrides,
+} from "../cache-keepalive"
 import { withRetry } from "../retry"
 import { ephemeralCacheControl, sanitizeAnthropicMessages } from "../transform/anthropic-format"
 import { ApiStream } from "../transform/stream"
@@ -25,9 +33,10 @@ interface VertexHandlerOptions extends CommonApiHandlerOptions {
 	reasoningEffort?: string
 	usePromptCache?: boolean
 	usePromptCache1h?: boolean
+	promptCacheKeepWarm?: boolean
 }
 
-export class VertexHandler implements ApiHandler {
+export class VertexHandler implements ApiHandler, CacheKeepAliveHandler {
 	private geminiHandler: GeminiHandler | undefined
 	private clientAnthropic: AnthropicVertex | undefined
 	private options: VertexHandlerOptions
@@ -81,6 +90,43 @@ export class VertexHandler implements ApiHandler {
 
 	@withRetry()
 	async *createMessage(systemPrompt: string, messages: ClineStorageMessage[], tools?: ClineTool[]): ApiStream {
+		yield* this.streamMessage(systemPrompt, messages, tools)
+	}
+
+	getCacheKeepAliveTtlSeconds(): number | undefined {
+		const model = this.getBaseModel()
+		const modelId = model.id.endsWith(CLAUDE_SONNET_1M_SUFFIX) ? model.id.slice(0, -CLAUDE_SONNET_1M_SUFFIX.length) : model.id
+		if (
+			!this.options.promptCacheKeepWarm ||
+			!this.options.usePromptCache ||
+			!model.info.supportsPromptCache ||
+			// Gemini models go through GeminiHandler, which has its own caching.
+			!model.id.includes("claude") ||
+			isClaudeThinkingEnabled(modelId, model.info, this.options.thinkingBudgetTokens, this.options.reasoningEffort)
+		) {
+			return undefined
+		}
+		return this.isPromptCache1hActive() ? 3600 : 300
+	}
+
+	async keepCacheWarm(
+		systemPrompt: string,
+		messages: ClineStorageMessage[],
+		tools: ClineTool[] | undefined,
+		abortSignal: AbortSignal,
+	): Promise<CacheKeepAliveUsage> {
+		return collectKeepAliveUsage(
+			this.streamMessage(systemPrompt, messages, tools, { maxTokens: KEEP_ALIVE_MAX_TOKENS, abortSignal }),
+			this.getModel().info,
+		)
+	}
+
+	private async *streamMessage(
+		systemPrompt: string,
+		messages: ClineStorageMessage[],
+		tools?: ClineTool[],
+		keepAlive?: KeepAliveRequestOverrides,
+	): ApiStream {
 		const model = this.getModel()
 		const rawModelId = model.id
 		const modelId = rawModelId.endsWith(CLAUDE_SONNET_1M_SUFFIX)
@@ -127,7 +173,7 @@ export class VertexHandler implements ApiHandler {
 
 		const requestBody: Record<string, unknown> = {
 			model: modelId,
-			max_tokens: model.info.maxTokens || 8192,
+			max_tokens: keepAlive?.maxTokens ?? (model.info.maxTokens || 8192),
 			thinking: thinkingConfig,
 			temperature: isAdaptiveThinkingModel ? undefined : reasoningOn ? undefined : 0,
 			system: [
@@ -151,16 +197,10 @@ export class VertexHandler implements ApiHandler {
 			requestBody.output_config = outputConfig
 		}
 
-		const stream = (await clientAnthropic.beta.messages.create(
-			requestBody as any,
-			enable1mContextWindow
-				? {
-						headers: {
-							"anthropic-beta": "context-1m-2025-08-07",
-						},
-					}
-				: undefined,
-		)) as unknown as AsyncIterable<any>
+		const stream = (await clientAnthropic.beta.messages.create(requestBody as any, {
+			...(enable1mContextWindow ? { headers: { "anthropic-beta": "context-1m-2025-08-07" } } : {}),
+			...(keepAlive ? { signal: keepAlive.abortSignal } : {}),
+		})) as unknown as AsyncIterable<any>
 
 		const lastStartedToolCall = { id: "", name: "", arguments: "" }
 

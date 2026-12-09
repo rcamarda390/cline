@@ -95,6 +95,7 @@ const CacheTimer: React.FC<CacheTimerProps> = ({
 	} else {
 		label = formatCacheCountdown(state.remainingSeconds ?? 0)
 	}
+	const keepAliveLabel = state.keepAlive ? `♨ ${state.keepAlive.pings}/${state.keepAlive.cap}` : undefined
 
 	return (
 		<Tooltip>
@@ -110,6 +111,11 @@ const CacheTimer: React.FC<CacheTimerProps> = ({
 					<span>Cached tokens: {state.cachedTokens.toLocaleString()}</span>
 					{state.rebuildCost !== undefined && <span>Rebuild if cold: ~${formatCost(state.rebuildCost)}</span>}
 					<span>Expiring warning below {formatCacheCountdown(getExpiringThresholdSeconds(ttl.seconds))}</span>
+					{state.keepAlive && (
+						<span>
+							Kept warm while idle: {state.keepAlive.pings} of {state.keepAlive.cap} pings
+						</span>
+					)}
 					<span className="opacity-80">Timer counts from request start (conservative).</span>
 				</div>
 			</TooltipContent>
@@ -121,6 +127,7 @@ const CacheTimer: React.FC<CacheTimerProps> = ({
 					style={{ color }}>
 					<span aria-hidden="true">{icon}</span>
 					<span>{label}</span>
+					{keepAliveLabel && <span data-testid="cache-timer-keepalive">{keepAliveLabel}</span>}
 				</span>
 			</TooltipTrigger>
 		</Tooltip>

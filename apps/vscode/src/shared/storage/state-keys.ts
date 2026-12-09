@@ -111,6 +111,7 @@ const API_HANDLER_SETTINGS_FIELDS = {
 	usePromptCache1h: { default: undefined as boolean | undefined },
 	planModeUsePromptCache1h: { default: undefined as boolean | undefined },
 	actModeUsePromptCache1h: { default: undefined as boolean | undefined },
+	promptCacheKeepWarm: { default: undefined as boolean | undefined },
 	openAiHeaders: { default: {} as Record<string, string> },
 	anthropicBaseUrl: { default: undefined as string | undefined },
 	openRouterProviderSorting: { default: undefined as string | undefined },

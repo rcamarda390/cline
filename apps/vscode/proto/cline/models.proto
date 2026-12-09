@@ -346,6 +346,7 @@ message ModelsApiOptions {
   optional bool use_prompt_cache_1h = 247;
   optional bool plan_mode_use_prompt_cache_1h = 248;
   optional bool act_mode_use_prompt_cache_1h = 249;
+  optional bool prompt_cache_keep_warm = 250;
 }
 
 // Request for updating API configuration (legacy - uses combined configuration)
@@ -727,4 +728,5 @@ message ModelsApiConfiguration {
   optional bool use_prompt_cache_1h = 252;
   optional bool plan_mode_use_prompt_cache_1h = 253;
   optional bool act_mode_use_prompt_cache_1h = 254;
+  optional bool prompt_cache_keep_warm = 255;
 }

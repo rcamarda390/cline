@@ -7,6 +7,7 @@ import {
 	getCacheTimerState,
 	getCacheTtl,
 	resolvePromptCache1hPreference,
+	supportsCacheKeepWarm,
 	supportsPromptCache1h,
 	withPromptCache1hPricing,
 } from "../cache-ttl"
@@ -15,6 +16,7 @@ import {
 	convertProtoToApiConfiguration,
 } from "../proto-conversions/models/api-configuration-conversion"
 import type { ClineMessage } from "../ExtensionMessage"
+import { getApiMetrics } from "../getApiMetrics"
 
 const req = (ts: number, data: Record<string, unknown>): ClineMessage => ({
 	ts,
@@ -187,5 +189,60 @@ describe("1-hour prompt cache helpers", () => {
 		assert.equal(roundTripped.usePromptCache1h, true)
 		assert.equal(roundTripped.planModeUsePromptCache1h, false)
 		assert.equal(roundTripped.actModeUsePromptCache1h, true)
+	})
+})
+
+describe("keep cache warm while idle", () => {
+	const keepAlive = {
+		pings: 2,
+		cap: 6,
+		lastTs: START + 270_000,
+		tokensIn: 8,
+		tokensOut: 2,
+		cacheReads: 80_000,
+		cacheWrites: 0,
+		cost: 0.024,
+	}
+
+	it("restarts the countdown from the latest ping and reports the ping count", () => {
+		const messages = [req(START, { cacheReads: 40_000, cacheWrites: 0, cost: 0.02, keepAlive })]
+		const state = getCacheTimerState({ messages, ttl: { seconds: 300, approx: false }, now: START + 300_000 })
+		assert.equal(state?.kind, "warm")
+		assert.equal(state?.remainingSeconds, 270)
+		assert.deepEqual(state?.keepAlive, { pings: 2, cap: 6 })
+	})
+
+	it("shows no keep-warm info for requests without pings", () => {
+		const messages = [req(START, { cacheReads: 40_000, cacheWrites: 0, cost: 0.02 })]
+		const state = getCacheTimerState({ messages, ttl: { seconds: 300, approx: false }, now: START })
+		assert.equal(state?.keepAlive, undefined)
+	})
+
+	it("adds ping usage to the task totals", () => {
+		const metrics = getApiMetrics([
+			req(START, { tokensIn: 10, tokensOut: 20, cacheReads: 40_000, cacheWrites: 1_000, cost: 0.05, keepAlive }),
+		])
+		assert.equal(metrics.totalTokensIn, 18)
+		assert.equal(metrics.totalTokensOut, 22)
+		assert.equal(metrics.totalCacheReads, 120_000)
+		assert.equal(metrics.totalCacheWrites, 1_000)
+		assert.ok(Math.abs(metrics.totalCost - 0.074) < 1e-9)
+	})
+
+	it("is offered for Claude on Anthropic, Vertex and Bedrock only", () => {
+		assert.equal(supportsCacheKeepWarm("anthropic", "claude-haiku-4-5-20251001"), true)
+		assert.equal(supportsCacheKeepWarm("vertex", "claude-sonnet-4-6"), true)
+		assert.equal(supportsCacheKeepWarm("vertex", "gemini-3-pro"), false)
+		assert.equal(supportsCacheKeepWarm("bedrock", "anthropic.claude-sonnet-4-20250514-v1:0"), true)
+		assert.equal(supportsCacheKeepWarm("bedrock", "amazon.nova-pro-v1:0"), false)
+		assert.equal(supportsCacheKeepWarm("openrouter", "anthropic/claude-sonnet-5"), false)
+	})
+
+	it("round-trips the setting through the proto conversion", () => {
+		assert.equal(
+			convertProtoToApiConfiguration(convertApiConfigurationToProto({ promptCacheKeepWarm: true })).promptCacheKeepWarm,
+			true,
+		)
+		assert.equal(convertProtoToApiConfiguration(convertApiConfigurationToProto({})).promptCacheKeepWarm, undefined)
 	})
 })

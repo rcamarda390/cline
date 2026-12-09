@@ -68,6 +68,14 @@ describe("CacheTimer", () => {
 		expect(screen.getByTestId("cache-timer").textContent).toContain("cold ~$0.57")
 	})
 
+	it("shows keep-warm pings and counts down from the latest ping", () => {
+		const keepAlive = { pings: 2, cap: 6, lastTs: START, tokensIn: 0, tokensOut: 0, cacheReads: 0, cacheWrites: 0, cost: 0 }
+		const messages = [req(START - 540_000, { cacheReads: 90_000, cacheWrites: 10_000, cost: 0.05, keepAlive })]
+		render(<CacheTimer messages={messages} modelId="claude-sonnet-5-5" provider="anthropic" />)
+		expect(screen.getByTestId("cache-timer").textContent).toContain("5:00")
+		expect(screen.getByTestId("cache-timer-keepalive").textContent).toBe("♨ 2/6")
+	})
+
 	it("shows the in-flight marker without a countdown", () => {
 		const messages = [req(START - 10_000, { cacheReads: 500, cacheWrites: 0, cost: 0.01 }), req(START, {})]
 		render(<CacheTimer messages={messages} modelId="claude-sonnet-5-5" provider="anthropic" />)
