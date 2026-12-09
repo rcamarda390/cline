@@ -1,3 +1,4 @@
+import { supportsPromptCache1h } from "@shared/cache-ttl"
 import { StringRequest } from "@shared/proto/cline/common"
 import PROVIDERS from "@shared/providers/providers.json"
 import { Mode } from "@shared/storage/types"
@@ -100,7 +101,7 @@ const ApiOptions = ({
 	// Use full context state for immediate save payload
 	const { apiConfiguration, remoteConfigSettings, planActSeparateModelsSetting } = useExtensionState()
 
-	const { selectedProvider, selectedModelInfo } = normalizeApiConfiguration(apiConfiguration, currentMode, {
+	const { selectedProvider, selectedModelId, selectedModelInfo } = normalizeApiConfiguration(apiConfiguration, currentMode, {
 		isClinePassEnabled: true,
 	})
 
@@ -131,6 +132,32 @@ const ApiOptions = ({
 	const sharedPromptCacheChecked = apiConfiguration?.usePromptCache ?? legacySharedPromptCacheValue ?? false
 	const planPromptCacheChecked = apiConfiguration?.planModeUsePromptCache ?? legacyPlanPromptCacheValue ?? false
 	const actPromptCacheChecked = apiConfiguration?.actModeUsePromptCache ?? legacyActPromptCacheValue ?? false
+
+	// "Use 1-hour prompt cache" follows the same shared / per-mode split as "Use prompt caching".
+	const promptCache1hField = !planActSeparateModelsSetting
+		? "usePromptCache1h"
+		: currentMode === "plan"
+			? "planModeUsePromptCache1h"
+			: "actModeUsePromptCache1h"
+	const promptCacheOnForMode =
+		remotePromptCacheValue ??
+		(!planActSeparateModelsSetting
+			? sharedPromptCacheChecked
+			: currentMode === "plan"
+				? planPromptCacheChecked
+				: actPromptCacheChecked)
+	const bedrockCustomSelected =
+		currentMode === "plan"
+			? apiConfiguration?.planModeAwsBedrockCustomSelected
+			: apiConfiguration?.actModeAwsBedrockCustomSelected
+	const bedrockCustomBaseModelId =
+		currentMode === "plan"
+			? apiConfiguration?.planModeAwsBedrockCustomModelBaseId
+			: apiConfiguration?.actModeAwsBedrockCustomModelBaseId
+	const promptCache1hModelId =
+		selectedProvider === "bedrock" && bedrockCustomSelected ? bedrockCustomBaseModelId : selectedModelId
+	const showPromptCache1hControl =
+		showPromptCacheControl && promptCacheOnForMode && supportsPromptCache1h(selectedProvider, promptCache1hModelId)
 
 	const [_ollamaModels, setOllamaModels] = useState<string[]>([])
 
@@ -629,6 +656,22 @@ const ApiOptions = ({
 						Use prompt caching for Act mode
 					</VSCodeCheckbox>
 					{remotePromptCacheValue !== undefined && <i className="codicon codicon-lock text-description text-sm" />}
+				</div>
+			)}
+
+			{showPromptCache1hControl && (
+				<div className="flex flex-col gap-1 ml-6">
+					<VSCodeCheckbox
+						checked={apiConfiguration?.[promptCache1hField] === true}
+						data-testid="prompt-cache-1h-checkbox"
+						onChange={(e: any) => handleFieldChange(promptCache1hField, e.target.checked === true)}>
+						Use 1-hour prompt cache
+					</VSCodeCheckbox>
+					<p className="text-xs text-description m-0">
+						Keeps the cache for 1 hour instead of 5 minutes. Cache writes cost 2× input instead of 1.25×; reads cost
+						the same. Worth it when you often pause more than 5 minutes between messages. Changing this mid-task
+						rewrites the cache once.
+					</p>
 				</div>
 			)}
 

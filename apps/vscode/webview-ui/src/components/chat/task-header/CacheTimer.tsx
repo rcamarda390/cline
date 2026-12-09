@@ -14,8 +14,11 @@ interface CacheTimerProps {
 	messages: ClineMessage[]
 	provider?: string
 	modelId?: string
+	inputPrice?: number
 	cacheWritesPrice?: number
 	cacheReadsPrice?: number
+	/** "Use 1-hour prompt cache" setting for the current mode. */
+	usePromptCache1h?: boolean
 }
 
 const KIND_STYLE: Record<CacheTimerState["kind"], { icon: string; color: string }> = {
@@ -31,13 +34,21 @@ const formatCost = (cost: number) => (cost >= 0.01 ? cost.toFixed(2) : cost.toFi
  * Prompt-cache countdown chip shown next to the task cost badge.
  * Owns its own 1s ticker so only this chip re-renders while counting down.
  */
-const CacheTimer: React.FC<CacheTimerProps> = ({ messages, provider, modelId, cacheWritesPrice, cacheReadsPrice }) => {
+const CacheTimer: React.FC<CacheTimerProps> = ({
+	messages,
+	provider,
+	modelId,
+	cacheWritesPrice,
+	cacheReadsPrice,
+	inputPrice,
+	usePromptCache1h = false,
+}) => {
 	const [now, setNow] = useState(() => Date.now())
 
 	// Cache usage belongs to the model that served the request. Remember which provider/model was selected
 	// when the newest request first appeared; if the selection changes afterwards (model switch, plan/act
 	// with different models), hide the chip until a request with the new model lands.
-	const configKey = `${provider ?? ""}|${modelId ?? ""}`
+	const configKey = `${provider ?? ""}|${modelId ?? ""}|${usePromptCache1h}`
 	const lastReqTs = findLastApiRequests(messages).last?.ts
 	const requestOwnerRef = useRef<{ ts?: number; configKey: string }>({ ts: lastReqTs, configKey })
 	if (requestOwnerRef.current.ts !== lastReqTs) {
@@ -45,8 +56,16 @@ const CacheTimer: React.FC<CacheTimerProps> = ({ messages, provider, modelId, ca
 	}
 	const configMatchesRequest = requestOwnerRef.current.configKey === configKey
 
-	const ttl = configMatchesRequest ? getCacheTtl(provider, modelId) : undefined
-	const state = getCacheTimerState({ messages, ttl, now, cacheWritesPrice, cacheReadsPrice })
+	const ttl = configMatchesRequest ? getCacheTtl(provider, modelId, usePromptCache1h) : undefined
+	// 1h cache writes are billed at 2x input (5m writes at 1.25x).
+	const effectiveCacheWritesPrice = ttl?.seconds === 3600 && inputPrice !== undefined ? inputPrice * 2 : cacheWritesPrice
+	const state = getCacheTimerState({
+		messages,
+		ttl,
+		now,
+		cacheWritesPrice: effectiveCacheWritesPrice,
+		cacheReadsPrice,
+	})
 	const isCounting = state?.kind === "warm" || state?.kind === "expiring"
 
 	useEffect(() => {

@@ -14,13 +14,14 @@ import {
 	CLAUDE_SONNET_1M_SUFFIX,
 	ModelInfo,
 } from "@shared/api"
+import { supportsPromptCache1h, withPromptCache1hPricing } from "@shared/cache-ttl"
 import { isClaudeOpusAdaptiveThinkingModel, resolveClaudeOpusAdaptiveThinking } from "@shared/utils/reasoning-support"
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
 import { ClineStorageMessage } from "@/shared/messages/content"
 import { fetch } from "@/shared/net"
 import { ApiHandler, CommonApiHandlerOptions } from "../index"
 import { withRetry } from "../retry"
-import { sanitizeAnthropicMessages } from "../transform/anthropic-format"
+import { ephemeralCacheControl, sanitizeAnthropicMessages } from "../transform/anthropic-format"
 import { ApiStream } from "../transform/stream"
 
 export const ANTHROPIC_FAST_MODE_BETA = "fast-mode-2026-02-01"
@@ -32,6 +33,7 @@ interface AnthropicHandlerOptions extends CommonApiHandlerOptions {
 	reasoningEffort?: string
 	thinkingBudgetTokens?: number
 	usePromptCache?: boolean
+	usePromptCache1h?: boolean
 }
 
 export class AnthropicHandler implements ApiHandler {
@@ -115,7 +117,9 @@ export class AnthropicHandler implements ApiHandler {
 		const outputConfig = isAdaptiveThinkingModel && adaptiveThinkingEffort ? { effort: adaptiveThinkingEffort } : undefined
 
 		if (this.options.usePromptCache && model.info.supportsPromptCache) {
-			const anthropicMessages = sanitizeAnthropicMessages(messages, true)
+			// One TTL for every breakpoint: 1h entries must precede 5m ones, so mixing is avoided entirely.
+			const cacheTtl = this.isPromptCache1hActive() ? "1h" : undefined
+			const anthropicMessages = sanitizeAnthropicMessages(messages, true, cacheTtl)
 			const requestBody: AnthropicMessageCreateParamsStreaming & Record<string, unknown> = {
 				model: modelId,
 				thinking: thinkingConfig,
@@ -128,7 +132,7 @@ export class AnthropicHandler implements ApiHandler {
 					{
 						text: systemPrompt,
 						type: "text",
-						cache_control: { type: "ephemeral" },
+						cache_control: ephemeralCacheControl(cacheTtl),
 					},
 				], // setting cache breakpoint for system prompt so new tasks can reuse it
 				messages: anthropicMessages,
@@ -294,7 +298,24 @@ export class AnthropicHandler implements ApiHandler {
 		}
 	}
 
+	/** True when 1-hour cache breakpoints are sent (setting on, prompt caching on, model supports it). */
+	private isPromptCache1hActive(): boolean {
+		const model = this.getBaseModel()
+		return Boolean(
+			this.options.usePromptCache &&
+				this.options.usePromptCache1h &&
+				model.info.supportsPromptCache &&
+				supportsPromptCache1h("anthropic", model.id),
+		)
+	}
+
 	getModel(): { id: AnthropicModelId; info: ModelInfo } {
+		const model = this.getBaseModel()
+		// 1h cache writes cost 2x input instead of 1.25x; reflect that in the cost calculation.
+		return this.isPromptCache1hActive() ? { id: model.id, info: withPromptCache1hPricing(model.info) } : model
+	}
+
+	private getBaseModel(): { id: AnthropicModelId; info: ModelInfo } {
 		const modelId = this.options.apiModelId
 		if (modelId && modelId in anthropicModels) {
 			const id = modelId as AnthropicModelId

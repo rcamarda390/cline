@@ -42,6 +42,8 @@ function parseFieldMask(updateMask: string[]): {
 const independentlyManagedModeFields = new Set([
 	"planModeUsePromptCache",
 	"actModeUsePromptCache",
+	"planModeUsePromptCache1h",
+	"actModeUsePromptCache1h",
 	// Legacy Bedrock split fields remain independent for upgrade compatibility.
 	"planModeAwsBedrockUsePromptCache",
 	"actModeAwsBedrockUsePromptCache",

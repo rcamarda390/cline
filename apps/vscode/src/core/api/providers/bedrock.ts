@@ -20,6 +20,7 @@ import {
 	type ModelInfo,
 	withBedrockRegionPricing,
 } from "@shared/api"
+import { supportsPromptCache1h, withPromptCache1hPricing } from "@shared/cache-ttl"
 import { isOpenaiReasoningEffort, type OpenaiReasoningEffort } from "@shared/storage/types"
 import { isClaudeOpusAdaptiveThinkingModel, resolveClaudeOpusAdaptiveThinking } from "@shared/utils/reasoning-support"
 import { calculateApiCostOpenAI, calculateApiCostQwen } from "@utils/cost"
@@ -44,6 +45,7 @@ export interface AwsBedrockHandlerOptions extends CommonApiHandlerOptions {
 	awsUseCrossRegionInference?: boolean
 	awsUseGlobalInference?: boolean
 	awsBedrockUsePromptCache?: boolean
+	usePromptCache1h?: boolean
 	awsUseProfile?: boolean
 	awsProfile?: string
 	awsBedrockEndpoint?: string
@@ -135,8 +137,12 @@ interface ContentItem {
 interface CachePointContentBlock {
 	cachePoint: {
 		type: "default"
+		ttl?: "1h"
 	}
 }
+
+const bedrockCachePoint = (cacheTtl?: "1h"): CachePointContentBlock["cachePoint"] =>
+	cacheTtl ? { type: "default", ttl: cacheTtl } : { type: "default" }
 
 // Define provider options type based on AWS SDK patterns
 interface ProviderChainOptions {
@@ -320,7 +326,24 @@ export class AwsBedrockHandler implements ApiHandler {
 
 	getModel(): { id: string; info: ModelInfo } {
 		const model = this.getModelWithCommercialPricing()
-		return { id: model.id, info: withBedrockRegionPricing(model.info, this.getRegion()) }
+		const info = withBedrockRegionPricing(model.info, this.getRegion())
+		// 1h cache writes cost 2x input instead of 1.25x; reflect that in the cost calculation.
+		return { id: model.id, info: this.isPromptCache1hActive() ? withPromptCache1hPricing(info) : info }
+	}
+
+	/**
+	 * True when 1-hour cache points are sent: prompt caching on, 1h setting on, and a Claude model that accepts
+	 * `cachePoint.ttl` (others reject it with a ValidationException). Custom ARNs use their base model.
+	 */
+	private isPromptCache1hActive(): boolean {
+		const baseModelId =
+			(this.options.awsBedrockCustomSelected ? this.options.awsBedrockCustomModelBaseId : this.options.apiModelId) ||
+			this.options.apiModelId
+		return Boolean(
+			this.options.awsBedrockUsePromptCache &&
+				this.options.usePromptCache1h &&
+				supportsPromptCache1h("bedrock", baseModelId),
+		)
 	}
 
 	private getModelWithCommercialPricing(): { id: string; info: ModelInfo } {
@@ -1008,13 +1031,13 @@ export class AwsBedrockHandler implements ApiHandler {
 	/**
 	 * Prepares system messages with optional caching support
 	 */
-	private prepareSystemMessages(systemPrompt: string, enableCaching: boolean): any[] | undefined {
+	private prepareSystemMessages(systemPrompt: string, enableCaching: boolean, cacheTtl?: "1h"): any[] | undefined {
 		if (!systemPrompt) {
 			return undefined
 		}
 
 		if (enableCaching) {
-			return [{ text: systemPrompt }, { cachePoint: { type: "default" } }]
+			return [{ text: systemPrompt }, { cachePoint: bedrockCachePoint(cacheTtl) }]
 		}
 
 		return [{ text: systemPrompt }]
@@ -1068,13 +1091,16 @@ export class AwsBedrockHandler implements ApiHandler {
 		const lastUserMsgIndex = userMsgIndices[userMsgIndices.length - 1] ?? -1
 		const secondLastMsgUserIndex = userMsgIndices[userMsgIndices.length - 2] ?? -1
 
+		// One TTL for every cache point: 1h entries must precede 5m ones, so mixing is avoided entirely.
+		const cacheTtl = this.isPromptCache1hActive() ? "1h" : undefined
+
 		// Apply caching controls to messages if enabled
 		const messagesWithCache = this.options.awsBedrockUsePromptCache
-			? this.applyCacheControlToMessages(formattedMessages, lastUserMsgIndex, secondLastMsgUserIndex)
+			? this.applyCacheControlToMessages(formattedMessages, lastUserMsgIndex, secondLastMsgUserIndex, cacheTtl)
 			: formattedMessages
 
 		// Prepare system message with caching support
-		const systemMessages = this.prepareSystemMessages(systemPrompt, this.options.awsBedrockUsePromptCache || false)
+		const systemMessages = this.prepareSystemMessages(systemPrompt, this.options.awsBedrockUsePromptCache || false, cacheTtl)
 
 		// Get thinking configuration
 		const budget_tokens = this.options.thinkingBudgetTokens || 0
@@ -1272,6 +1298,7 @@ export class AwsBedrockHandler implements ApiHandler {
 		messages: Message[],
 		lastUserMsgIndex: number,
 		secondLastMsgUserIndex: number,
+		cacheTtl?: "1h",
 	): Message[] {
 		return messages.map((message, index) => {
 			// Add cachePoint to the last user message and second-to-last user message
@@ -1284,9 +1311,7 @@ export class AwsBedrockHandler implements ApiHandler {
 					messageWithCache.content = [
 						...messageWithCache.content,
 						{
-							cachePoint: {
-								type: "default",
-							},
+							cachePoint: bedrockCachePoint(cacheTtl),
 						} as CachePointContentBlock, // Properly typed cache point for AWS SDK
 					]
 				}

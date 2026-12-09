@@ -343,6 +343,9 @@ message ModelsApiOptions {
   optional bool act_mode_aws_bedrock_use_prompt_cache = 244;
   optional bool plan_mode_use_prompt_cache = 245;
   optional bool act_mode_use_prompt_cache = 246;
+  optional bool use_prompt_cache_1h = 247;
+  optional bool plan_mode_use_prompt_cache_1h = 248;
+  optional bool act_mode_use_prompt_cache_1h = 249;
 }
 
 // Request for updating API configuration (legacy - uses combined configuration)
@@ -721,4 +724,7 @@ message ModelsApiConfiguration {
   optional bool act_mode_aws_bedrock_use_prompt_cache = 249;
   optional bool plan_mode_use_prompt_cache = 250;
   optional bool act_mode_use_prompt_cache = 251;
+  optional bool use_prompt_cache_1h = 252;
+  optional bool plan_mode_use_prompt_cache_1h = 253;
+  optional bool act_mode_use_prompt_cache_1h = 254;
 }

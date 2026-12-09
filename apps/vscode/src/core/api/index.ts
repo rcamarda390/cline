@@ -6,6 +6,7 @@ import {
 	QwenApiRegions,
 	resolveClinePassModelInfo,
 } from "@shared/api"
+import { resolvePromptCache1hPreference } from "@shared/cache-ttl"
 import { Mode } from "@shared/storage/types"
 import { ClineStorageMessage } from "@/shared/messages/content"
 import { Logger } from "@/shared/services/Logger"
@@ -137,8 +138,8 @@ export function resolveOpenAiCompatibleApiKey(
 	}
 
 	return mode === "plan"
-		? configuration.planModeOpenAiApiKey ?? configuration.openAiApiKey
-		: configuration.actModeOpenAiApiKey ?? configuration.openAiApiKey
+		? (configuration.planModeOpenAiApiKey ?? configuration.openAiApiKey)
+		: (configuration.actModeOpenAiApiKey ?? configuration.openAiApiKey)
 }
 
 function createHandlerForProvider(
@@ -151,6 +152,7 @@ function createHandlerForProvider(
 			return new AnthropicHandler({
 				onRetryAttempt: options.onRetryAttempt,
 				usePromptCache: options.usePromptCache,
+				usePromptCache1h: options.usePromptCache1h,
 				apiKey: options.apiKey,
 				anthropicBaseUrl: options.anthropicBaseUrl,
 				apiModelId: mode === "plan" ? options.planModeApiModelId : options.actModeApiModelId,
@@ -183,6 +185,7 @@ function createHandlerForProvider(
 				awsUseCrossRegionInference: options.awsUseCrossRegionInference,
 				awsUseGlobalInference: options.awsUseGlobalInference,
 				awsBedrockUsePromptCache: options.usePromptCache,
+				usePromptCache1h: options.usePromptCache1h,
 				awsUseProfile: options.awsUseProfile,
 				awsProfile: options.awsProfile,
 				awsBedrockEndpoint: options.awsBedrockEndpoint,
@@ -207,6 +210,7 @@ function createHandlerForProvider(
 				geminiApiKey: options.geminiApiKey,
 				geminiBaseUrl: options.geminiBaseUrl,
 				usePromptCache: options.usePromptCache,
+				usePromptCache1h: options.usePromptCache1h,
 				reasoningEffort: mode === "plan" ? options.planModeReasoningEffort : options.actModeReasoningEffort,
 				ulid: options.ulid,
 			})
@@ -578,14 +582,11 @@ function createHandlerForProvider(
 	}
 }
 
-export function buildApiHandler(
-	configuration: ApiConfiguration,
-	mode: Mode,
-	planActSeparateModelsSetting: boolean,
-): ApiHandler {
+export function buildApiHandler(configuration: ApiConfiguration, mode: Mode, planActSeparateModelsSetting: boolean): ApiHandler {
 	const { planModeApiProvider, actModeApiProvider, ...options } = configuration
 	const apiProvider = mode === "plan" ? planModeApiProvider : actModeApiProvider
 	options.usePromptCache = resolvePromptCachePreference(configuration, mode, planActSeparateModelsSetting, apiProvider)
+	options.usePromptCache1h = resolvePromptCache1hPreference(configuration, mode, planActSeparateModelsSetting)
 	options.openAiApiKey = resolveOpenAiCompatibleApiKey(configuration, mode, planActSeparateModelsSetting)
 
 	// Validate thinking budget tokens against model's maxTokens to prevent API errors
