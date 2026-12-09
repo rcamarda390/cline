@@ -1308,6 +1308,7 @@ export const bedrockModels = {
 			{ contextWindow: 272_000, inputPrice: 0.22, outputPrice: 1.32, cacheReadsPrice: 0.022 },
 			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 0.44, outputPrice: 1.98, cacheReadsPrice: 0.044 },
 		],
+		supportsGlobalEndpoint: true,
 		description: "OpenAI GPT-5.6 Luna (nano tier) via Bedrock Runtime Converse",
 	},
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html
@@ -1323,6 +1324,7 @@ export const bedrockModels = {
 			{ contextWindow: 272_000, inputPrice: 2.2, outputPrice: 13.2, cacheReadsPrice: 0.22 },
 			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 4.4, outputPrice: 19.8, cacheReadsPrice: 0.44 },
 		],
+		supportsGlobalEndpoint: true,
 		description: "OpenAI GPT-5.6 Terra (mini tier) via Bedrock Runtime Converse",
 	},
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-54.html
@@ -1339,6 +1341,7 @@ export const bedrockModels = {
 			{ contextWindow: 272_000, inputPrice: 2.75, outputPrice: 16.5, cacheReadsPrice: 0.275 },
 			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 5.5, outputPrice: 24.75, cacheReadsPrice: 0.55 },
 		],
+		supportsGlobalEndpoint: true,
 		description: "OpenAI GPT-5.4 via Bedrock Runtime Converse",
 	},
 	"qwen.qwen3-235b-a22b-2507-v1:0": {

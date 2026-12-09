@@ -407,6 +407,7 @@ describe("AwsBedrockHandler", () => {
 				m.supportsPromptCache.should.equal(false)
 				m.tiers!.should.have.length(2)
 				m.tiers![0].contextWindow.should.equal(272_000)
+				m.supportsGlobalEndpoint!.should.equal(true)
 			}
 			bedrockModels["openai.gpt-5.6-luna"].inputPrice.should.equal(0.22)
 			bedrockModels["openai.gpt-5.6-luna"].outputPrice.should.equal(1.32)
@@ -501,6 +502,19 @@ describe("AwsBedrockHandler", () => {
 					})
 					;(await handler.getModelId()).should.equal(`us-gov.${id}`)
 				}
+			}
+		})
+
+		it("uses the global. profile outside GovCloud when global inference is enabled", async () => {
+			for (const id of gptIds) {
+				const handler = new AwsBedrockHandler({
+					...mockOptions,
+					apiModelId: id,
+					awsRegion: "eu-west-1",
+					awsUseCrossRegionInference: true,
+					awsUseGlobalInference: true,
+				})
+				;(await handler.getModelId()).should.equal(`global.${id}`)
 			}
 		})
 
