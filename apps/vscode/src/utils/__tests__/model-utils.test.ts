@@ -326,6 +326,24 @@ describe("withBedrockBaseModelId", () => {
 		isNextGenModelFamily(model.id).should.equal(true)
 	})
 
+	it("resolves Plan and Act GPT-5.x base models independently for a custom ARN", () => {
+		const both = {
+			planModeAwsBedrockCustomSelected: true,
+			planModeAwsBedrockCustomModelBaseId: "openai.gpt-5.6-luna",
+			actModeAwsBedrockCustomSelected: true,
+			actModeAwsBedrockCustomModelBaseId: "openai.gpt-5.4",
+		}
+		const plan = withBedrockBaseModelId(m(arn), "bedrock", "plan", both as any)
+		const act = withBedrockBaseModelId(m(arn), "bedrock", "act", both as any)
+		plan.id.should.equal("openai.gpt-5.6-luna")
+		act.id.should.equal("openai.gpt-5.4")
+		for (const id of [plan.id, act.id, "openai.gpt-5.6-terra"]) {
+			isGPT51PlusModel(id).should.equal(true)
+			isNextGenModelFamily(id).should.equal(true)
+			isNativeToolCallingConfig(providerInfo("bedrock", id), true).should.equal(true)
+		}
+	})
+
 	it("leaves non-custom or non-bedrock models untouched", () => {
 		withBedrockBaseModelId(m(arn), "anthropic", "act", cfg as any).id.should.equal(arn)
 		withBedrockBaseModelId(m(arn), "bedrock", "plan", cfg as any).id.should.equal(arn)

@@ -369,6 +369,178 @@ describe("AwsBedrockHandler", () => {
 		})
 	})
 
+	describe("OpenAI GPT-5.x base inference models", () => {
+		const gptIds = ["openai.gpt-5.6-luna", "openai.gpt-5.6-terra", "openai.gpt-5.4"] as const
+		const profileArn = "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:application-inference-profile/gpt-profile"
+		const tools = [
+			{
+				name: "execute_command",
+				description: "Execute a command",
+				input_schema: {
+					type: "object" as const,
+					properties: { command: { type: "string" }, requires_approval: { type: "boolean" } },
+					required: ["command", "requires_approval"],
+				},
+			},
+		]
+
+		function capture(handler: AwsBedrockHandler, chunks: any[]) {
+			const sent: any[] = []
+			handler["getBedrockClient"] = async () =>
+				({
+					send: async (command: any) => {
+						sent.push(command)
+						return { stream: createMockStream([...chunks]) }
+					},
+				}) as any
+			return sent
+		}
+
+		it("lists all three models in the Bedrock base inference model registry with AWS model-card limits", () => {
+			const keys = Object.keys(bedrockModels)
+			for (const id of gptIds) {
+				keys.should.containEql(id)
+				const m = bedrockModels[id]
+				m.contextWindow.should.equal(1_050_000)
+				m.maxTokens.should.equal(128_000)
+				m.supportsImages.should.equal(true)
+				m.supportsPromptCache.should.equal(false)
+				m.tiers!.should.have.length(2)
+				m.tiers![0].contextWindow.should.equal(272_000)
+			}
+			bedrockModels["openai.gpt-5.6-luna"].inputPrice.should.equal(0.22)
+			bedrockModels["openai.gpt-5.6-luna"].outputPrice.should.equal(1.32)
+			bedrockModels["openai.gpt-5.6-terra"].inputPrice.should.equal(2.2)
+			bedrockModels["openai.gpt-5.6-terra"].outputPrice.should.equal(13.2)
+			bedrockModels["openai.gpt-5.4"].inputPrice.should.equal(2.75)
+			bedrockModels["openai.gpt-5.4"].outputPrice.should.equal(16.5)
+		})
+
+		it("keeps existing GPT-OSS, NVIDIA and Claude entries", () => {
+			for (const id of [
+				"openai.gpt-oss-120b",
+				"openai.gpt-oss-20b-1:0",
+				"nvidia.nemotron-super-3-120b",
+				"anthropic.claude-sonnet-5-5",
+			]) {
+				Object.keys(bedrockModels).should.containEql(id)
+			}
+		})
+
+		for (const baseId of gptIds) {
+			it(`streams native tool calls for ${baseId} through a custom application inference profile ARN`, async () => {
+				const handler = new AwsBedrockHandler({
+					...mockOptions,
+					apiModelId: profileArn,
+					awsRegion: "us-gov-west-1",
+					awsUseCrossRegionInference: true,
+					awsBedrockCustomSelected: true,
+					awsBedrockCustomModelBaseId: baseId,
+				})
+				handler.getModel().id.should.equal(profileArn)
+				handler.getModel().info.should.equal(bedrockModels[baseId])
+				;(await handler.getModelId()).should.equal(profileArn)
+
+				const sent = capture(handler, [
+					{ messageStart: { role: "assistant" } },
+					{ contentBlockDelta: { contentBlockIndex: 0, delta: { text: "Checking." } } },
+					{ contentBlockStop: { contentBlockIndex: 0 } },
+					{
+						contentBlockStart: {
+							contentBlockIndex: 1,
+							start: { toolUse: { toolUseId: "call-1", name: "execute_command" } },
+						},
+					},
+					{
+						contentBlockDelta: {
+							contentBlockIndex: 1,
+							delta: { toolUse: { input: '{"command":"pwd","requires_approval":false}' } },
+						},
+					},
+					{ contentBlockStop: { contentBlockIndex: 1 } },
+					{ messageStop: { stopReason: "tool_use" } },
+					{ metadata: { usage: { inputTokens: 1000, outputTokens: 100 } } },
+				])
+
+				const results = await collectGeneratorResults(
+					handler.createMessage("You are Cline.", [{ role: "user", content: "Show the directory" }], tools),
+				)
+
+				sent.should.have.length(1)
+				sent[0].should.be.instanceOf(ConverseStreamCommand)
+				const input = sent[0].input
+				input.modelId.should.equal(profileArn)
+				input.inferenceConfig.should.deepEqual({ maxTokens: 128_000 })
+				should.not.exist(input.additionalModelRequestFields)
+				input.toolConfig.tools.should.have.length(1)
+
+				const text = results.filter((r) => r.type === "text").map((r) => r.text)
+				text.join("").should.equal("Checking.")
+				const call = results.find((r) => r.type === "tool_calls")
+				should.exist(call)
+				call.tool_call.function.name.should.equal("execute_command")
+				JSON.parse(call.tool_call.function.arguments).should.deepEqual({ command: "pwd", requires_approval: false })
+				const usage = results.find((r) => r.type === "usage")
+				usage.inputTokens.should.equal(1000)
+				usage.totalCost.should.be.approximately(
+					(1000 * bedrockModels[baseId].inputPrice + 100 * bedrockModels[baseId].outputPrice) / 1_000_000,
+					1e-12,
+				)
+			})
+		}
+
+		it("routes bare GPT-5.x IDs through the us-gov. geo profile in GovCloud", async () => {
+			for (const id of gptIds) {
+				for (const awsUseCrossRegionInference of [false, true]) {
+					const handler = new AwsBedrockHandler({
+						...mockOptions,
+						apiModelId: id,
+						awsRegion: "us-gov-west-1",
+						awsUseCrossRegionInference,
+						awsUseGlobalInference: true,
+					})
+					;(await handler.getModelId()).should.equal(`us-gov.${id}`)
+				}
+			}
+		})
+
+		it("replaces images inside tool results with text but keeps user images", async () => {
+			const handler = new AwsBedrockHandler({ ...mockOptions, apiModelId: "openai.gpt-5.4", awsRegion: "us-gov-west-1" })
+			const sent = capture(handler, [{ messageStop: { stopReason: "end_turn" } }])
+			const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "aGk=" } } as any
+			const messages: ClineStorageMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "look" }, image] },
+				{ role: "assistant", content: [{ type: "tool_use", id: "t1", name: "browser_action", input: {} }] as any },
+				{
+					role: "user",
+					content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "ok" }, image] }] as any,
+				},
+			]
+			await collectGeneratorResults(handler.createMessage("sys", messages, tools))
+			const msgs = sent[0].input.messages
+			should.exist(msgs[0].content.find((b: any) => b.image))
+			const toolResult = msgs[2].content[0].toolResult
+			toolResult.content.should.have.length(2)
+			toolResult.content.every((b: any) => !b.image).should.equal(true)
+		})
+
+		it("keeps GPT-OSS on the existing non-streaming Converse path", async () => {
+			const handler = new AwsBedrockHandler({ ...mockOptions, apiModelId: "openai.gpt-oss-120b" })
+			const sent: any[] = []
+			handler["getBedrockClient"] = async () =>
+				({
+					send: async (command: any) => {
+						sent.push(command)
+						return { output: { message: { content: [{ text: "hi" }] } }, usage: { inputTokens: 1, outputTokens: 1 } }
+					},
+				}) as any
+			await collectGeneratorResults(handler.createMessage("sys", [{ role: "user", content: "hi" }]))
+			sent.should.have.length(1)
+			sent[0].should.not.be.instanceOf(ConverseStreamCommand)
+			sent[0].input.inferenceConfig.temperature.should.equal(0)
+		})
+	})
+
 	describe("Nemotron </invoke> repetition containment", () => {
 		const CLOSER = "</invoke>"
 		const profileArn = "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:application-inference-profile/synthetic"

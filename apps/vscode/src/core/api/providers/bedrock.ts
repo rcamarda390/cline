@@ -149,6 +149,11 @@ const JP_SUPPORTED_CRIS_MODELS = [
 	"anthropic.claude-haiku-4-5-20251001-v1:0",
 ]
 
+// OpenAI GPT-5.x on Bedrock Runtime (not GPT-OSS). Their bare IDs are not invocable in-region.
+export function isBedrockOpenAiGpt5Model(modelId: string): boolean {
+	return modelId.includes("openai.gpt-5")
+}
+
 // https://docs.anthropic.com/en/api/claude-on-amazon-bedrock
 export class AwsBedrockHandler implements ApiHandler {
 	private options: AwsBedrockHandlerOptions
@@ -187,6 +192,13 @@ export class AwsBedrockHandler implements ApiHandler {
 			return
 		}
 
+		// GPT-5.x on Bedrock Runtime supports ConverseStream with native toolUse blocks;
+		// GPT-OSS keeps the existing non-streaming generic path below.
+		if (isBedrockOpenAiGpt5Model(baseModelId)) {
+			yield* this.createOpenAiGpt5Message(systemPrompt, messages, modelId, model, tools)
+			return
+		}
+
 		if (baseModelId.includes("openai")) {
 			yield* this.createGenericConverseMessage(systemPrompt, messages, modelId, model, tools)
 			return
@@ -206,6 +218,52 @@ export class AwsBedrockHandler implements ApiHandler {
 
 		// Default: Use Anthropic Converse API for all Anthropic models
 		yield* this.createAnthropicMessage(systemPrompt, messages, modelId, model, enable1mContextWindow, tools)
+	}
+
+	/**
+	 * Creates a streaming Converse request for OpenAI GPT-5.x models (gpt-5.4, gpt-5.6-*).
+	 * - No temperature/topP: OpenAI reasoning models only accept their defaults.
+	 * - Reasoning effort is not sent; the model's default effort applies (Converse field
+	 *   shape for effort is not documented on the AWS model cards).
+	 * - Converse rejects image blocks inside toolResult for these models, so they are
+	 *   replaced with a text note; images in user messages are kept.
+	 */
+	private async *createOpenAiGpt5Message(
+		systemPrompt: string,
+		messages: ClineStorageMessage[],
+		modelId: string,
+		model: { id: string; info: ModelInfo },
+		tools?: ClineTool[],
+	): ApiStream {
+		const formattedMessages = this.formatMessagesForConverseAPI(messages).map((message) => ({
+			...message,
+			content: message.content?.map((block) =>
+				block.toolResult?.content
+					? {
+							...block,
+							toolResult: {
+								...block.toolResult,
+								content: block.toolResult.content.map((part) =>
+									part.image ? { text: "[image omitted: not supported in tool results for this model]" } : part,
+								),
+							},
+						}
+					: block,
+			),
+		})) as Message[]
+		const systemMessages = systemPrompt ? [{ text: systemPrompt }] : undefined
+		const toolConfig = this.mapClineToolsToBedrockToolConfig(tools)
+		const command = new ConverseStreamCommand({
+			modelId,
+			messages: formattedMessages,
+			system: systemMessages,
+			inferenceConfig: {
+				maxTokens: model.info.maxTokens || 8192,
+			},
+			...(toolConfig ? { toolConfig } : {}),
+		})
+
+		yield* this.executeConverseStream(command, model.info)
 	}
 
 	/**
@@ -368,7 +426,7 @@ export class AwsBedrockHandler implements ApiHandler {
 		if (
 			!this.options.awsBedrockCustomSelected &&
 			this.getRegion().startsWith("us-gov-") &&
-			this.getModel().id.startsWith("anthropic.")
+			(this.getModel().id.startsWith("anthropic.") || isBedrockOpenAiGpt5Model(this.getModel().id))
 		) {
 			return `us-gov.${this.getModel().id}`
 		}
