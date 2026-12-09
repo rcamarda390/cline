@@ -1,0 +1,173 @@
+import type { ClineMessage } from "./ExtensionMessage"
+
+/**
+ * Prompt-cache time-to-live as Cline sends requests today.
+ * `approx` marks best-effort / implicit caches whose lifetime the provider does not guarantee.
+ */
+export interface CacheTtl {
+	seconds: number
+	approx: boolean
+}
+
+const FIVE_MINUTES: CacheTtl = { seconds: 300, approx: false }
+const FIVE_MINUTES_APPROX: CacheTtl = { seconds: 300, approx: true }
+const THIRTY_MINUTES: CacheTtl = { seconds: 1800, approx: false }
+
+const isClaudeModel = (modelId: string) => /claude|anthropic/i.test(modelId)
+
+/** OpenAI GPT-5.6+ guarantees >= 30m retention; earlier models are best effort. */
+function getOpenAiGptTtl(modelId: string): CacheTtl | undefined {
+	const match = /gpt-(\d+)(?:\.(\d+))?/i.exec(modelId)
+	if (!match) {
+		return undefined
+	}
+	const major = Number(match[1])
+	const minor = Number(match[2] ?? 0)
+	return major > 5 || (major === 5 && minor >= 6) ? THIRTY_MINUTES : FIVE_MINUTES_APPROX
+}
+
+/**
+ * Returns the prompt-cache TTL for a provider/model, or undefined when the provider
+ * documents none (Gemini implicit, DeepSeek, xAI, Mistral, GLM/Z.ai, LM Studio, ...).
+ */
+export function getCacheTtl(provider: string | undefined, modelId: string | undefined): CacheTtl | undefined {
+	const id = modelId ?? ""
+	switch (provider) {
+		case "anthropic":
+			return FIVE_MINUTES
+		case "vertex":
+		case "bedrock":
+		case "openrouter":
+		case "cline":
+			// Only Claude models get cache_control / cachePoint breakpoints (5m ephemeral, refreshed on hit).
+			return isClaudeModel(id) ? FIVE_MINUTES : undefined
+		case "openai-native":
+			return getOpenAiGptTtl(id)
+		case "moonshot":
+		case "qwen":
+			// Automatic caching; providers document ~5m but Cline sends no explicit breakpoint.
+			return FIVE_MINUTES_APPROX
+		case "ollama":
+			// Model stays loaded (KV cache kept) for the default 5m keep_alive.
+			return FIVE_MINUTES
+		default:
+			return undefined
+	}
+}
+
+export interface LastApiReqInfo {
+	/** Request start time (ms) — the `api_req_started` message timestamp. */
+	ts: number
+	cacheReads: number
+	cacheWrites: number
+	/**
+	 * True while no usage has been recorded yet (no cost and no cancel reason).
+	 * Note: some providers (Anthropic) record cost at stream start, so a request with cost can still be streaming;
+	 * getCacheTimerState also checks for a trailing partial message.
+	 */
+	inFlight: boolean
+}
+
+/**
+ * Finds the most recent `api_req_started` message and, when that one is still in flight,
+ * also the most recent finalized request (which carries the cache usage numbers).
+ */
+export function findLastApiRequests(messages: ClineMessage[]): { last?: LastApiReqInfo; lastFinished?: LastApiReqInfo } {
+	let last: LastApiReqInfo | undefined
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const message = messages[i]
+		if (message.type !== "say" || message.say !== "api_req_started" || !message.text) {
+			continue
+		}
+		let parsed: { cacheReads?: unknown; cacheWrites?: unknown; cost?: unknown; cancelReason?: unknown }
+		try {
+			parsed = JSON.parse(message.text)
+		} catch {
+			continue
+		}
+		const info: LastApiReqInfo = {
+			ts: message.ts,
+			cacheReads: typeof parsed.cacheReads === "number" ? parsed.cacheReads : 0,
+			cacheWrites: typeof parsed.cacheWrites === "number" ? parsed.cacheWrites : 0,
+			inFlight: parsed.cost === undefined && parsed.cancelReason === undefined,
+		}
+		if (!last) {
+			last = info
+		}
+		if (!info.inFlight) {
+			return { last, lastFinished: info }
+		}
+	}
+	return { last }
+}
+
+export type CacheTimerKind = "inflight" | "warm" | "expiring" | "cold"
+
+export interface CacheTimerState {
+	kind: CacheTimerKind
+	/** Seconds left before the cache entry expires (0 when cold, undefined while in flight). */
+	remainingSeconds?: number
+	/** Cached prefix size from the last finished request. */
+	cachedTokens: number
+	/** Estimated extra cost (USD) to rewrite the cached prefix once it is cold. */
+	rebuildCost?: number
+}
+
+/** Below this many seconds the chip switches to the "expiring" warning. */
+export const getExpiringThresholdSeconds = (ttlSeconds: number) => Math.max(60, ttlSeconds / 3)
+
+/**
+ * Pure state calculation for the prompt-cache timer chip.
+ * Returns undefined when the chip should be hidden.
+ */
+export function getCacheTimerState(params: {
+	messages: ClineMessage[]
+	ttl: CacheTtl | undefined
+	now: number
+	cacheWritesPrice?: number
+	cacheReadsPrice?: number
+}): CacheTimerState | undefined {
+	const { messages, ttl, now, cacheWritesPrice, cacheReadsPrice } = params
+	if (!ttl) {
+		return undefined
+	}
+	const { last, lastFinished } = findLastApiRequests(messages)
+	if (!last || !lastFinished) {
+		return undefined
+	}
+	const cachedTokens = lastFinished.cacheReads + lastFinished.cacheWrites
+	if (cachedTokens <= 0) {
+		return undefined
+	}
+	const rebuildCost =
+		typeof cacheWritesPrice === "number" && typeof cacheReadsPrice === "number"
+			? (cachedTokens * Math.max(0, cacheWritesPrice - cacheReadsPrice)) / 1_000_000
+			: undefined
+
+	// A trailing partial message means the model is still streaming, even if usage (and cost) already arrived.
+	const isStreaming = messages.length > 0 && messages[messages.length - 1].partial === true
+	if (last.inFlight || isStreaming) {
+		return { kind: "inflight", cachedTokens, rebuildCost }
+	}
+
+	// Timer runs from request start: conservative, since the provider refreshes on hit at processing time.
+	const remainingSeconds = Math.max(0, Math.ceil((last.ts + ttl.seconds * 1000 - now) / 1000))
+	let kind: CacheTimerKind
+	if (remainingSeconds <= 0) {
+		kind = "cold"
+	} else if (remainingSeconds <= getExpiringThresholdSeconds(ttl.seconds)) {
+		kind = "expiring"
+	} else {
+		kind = "warm"
+	}
+	return { kind, remainingSeconds, cachedTokens, rebuildCost }
+}
+
+/** Formats seconds as m:ss (or h:mm:ss for >= 1 hour). */
+export function formatCacheCountdown(totalSeconds: number): string {
+	const s = Math.max(0, Math.floor(totalSeconds))
+	const hours = Math.floor(s / 3600)
+	const minutes = Math.floor((s % 3600) / 60)
+	const seconds = String(s % 60).padStart(2, "0")
+	return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`
+}
