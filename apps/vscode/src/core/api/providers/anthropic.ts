@@ -132,7 +132,8 @@ export class AnthropicHandler implements ApiHandler, CacheKeepAliveHandler {
 		const enable1mContextWindow = baseModelId.endsWith(CLAUDE_SONNET_1M_SUFFIX)
 		// Context selection is independent of prompt caching.
 		const contextOptions = enable1mContextWindow ? { headers: { "anthropic-beta": "context-1m-2025-08-07" } } : undefined
-		const requestOptions = keepAlive ? { ...contextOptions, signal: keepAlive.abortSignal } : contextOptions
+		// Keep-warm pings must not retry: one failure stops keep-warm (SDK default is 2 retries on 429/5xx).
+		const requestOptions = keepAlive ? { ...contextOptions, signal: keepAlive.abortSignal, maxRetries: 0 } : contextOptions
 		const maxTokens = keepAlive?.maxTokens ?? (model.info.maxTokens || 8192)
 		const fastModeBetas = enable1mContextWindow
 			? [ANTHROPIC_FAST_MODE_BETA, "context-1m-2025-08-07"]

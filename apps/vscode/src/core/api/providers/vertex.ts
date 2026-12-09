@@ -199,7 +199,8 @@ export class VertexHandler implements ApiHandler, CacheKeepAliveHandler {
 
 		const stream = (await clientAnthropic.beta.messages.create(requestBody as any, {
 			...(enable1mContextWindow ? { headers: { "anthropic-beta": "context-1m-2025-08-07" } } : {}),
-			...(keepAlive ? { signal: keepAlive.abortSignal } : {}),
+			// Keep-warm pings must not retry: one failure stops keep-warm (SDK default is 2 retries on 429/5xx).
+			...(keepAlive ? { signal: keepAlive.abortSignal, maxRetries: 0 } : {}),
 		})) as unknown as AsyncIterable<any>
 
 		const lastStartedToolCall = { id: "", name: "", arguments: "" }

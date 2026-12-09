@@ -392,6 +392,8 @@ describe("AnthropicHandler", () => {
 			const { max_tokens: _b, ...pingRest } = pingBody
 			pingRest.should.deepEqual(realRest)
 			pingOptions.signal.should.equal(controller.signal)
+			pingOptions.maxRetries.should.equal(0)
+			should.not.exist(create.firstCall.args[1]?.maxRetries)
 			usage.should.containDeep({ inputTokens: 4, outputTokens: 1, cacheReadTokens: 40_000, cacheWriteTokens: 0 })
 			usage.totalCost.should.be.above(0)
 		})

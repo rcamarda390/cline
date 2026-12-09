@@ -4,6 +4,7 @@ import { calculateApiCostAnthropic } from "@utils/cost"
 import { anthropicModels } from "../api"
 import {
 	formatCacheCountdown,
+	getCacheCapabilityModelId,
 	getCacheTimerState,
 	getCacheTtl,
 	resolvePromptCache1hPreference,
@@ -244,5 +245,31 @@ describe("keep cache warm while idle", () => {
 			true,
 		)
 		assert.equal(convertProtoToApiConfiguration(convertApiConfigurationToProto({})).promptCacheKeepWarm, undefined)
+	})
+})
+
+describe("getCacheCapabilityModelId", () => {
+	const arn = "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:application-inference-profile/abc123"
+
+	it("uses the base model for a Bedrock custom ARN so the cache chip shows", () => {
+		const id = getCacheCapabilityModelId("bedrock", arn, {
+			awsBedrockCustomSelected: true,
+			awsBedrockCustomModelBaseId: "anthropic.claude-sonnet-4-6",
+		})
+		assert.equal(id, "anthropic.claude-sonnet-4-6")
+		assert.equal(getCacheTtl("bedrock", id)?.seconds, 300)
+		assert.equal(getCacheTtl("bedrock", arn), undefined)
+	})
+
+	it("keeps the selected model otherwise", () => {
+		assert.equal(getCacheCapabilityModelId("bedrock", arn, { awsBedrockCustomSelected: false }), arn)
+		assert.equal(getCacheCapabilityModelId("bedrock", arn, { awsBedrockCustomSelected: true }), arn)
+		assert.equal(
+			getCacheCapabilityModelId("anthropic", "claude-sonnet-4-6", {
+				awsBedrockCustomSelected: true,
+				awsBedrockCustomModelBaseId: "anthropic.claude-opus-4-6",
+			}),
+			"claude-sonnet-4-6",
+		)
 	})
 })

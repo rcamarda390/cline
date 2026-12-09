@@ -113,6 +113,8 @@ describe("VertexHandler keep cache warm", () => {
 		pingMaxTokens.should.equal(1)
 		pingRest.should.deepEqual(realRest)
 		create.secondCall.args[1].signal.should.equal(controller.signal)
+		create.secondCall.args[1].maxRetries.should.equal(0)
+		;(create.firstCall.args[1].maxRetries === undefined).should.be.true()
 		usage.cacheReadTokens.should.equal(20_000)
 	})
 })

@@ -55,6 +55,20 @@ export function supportsPromptCache1h(provider: string | undefined, modelId: str
 }
 
 /**
+ * Model ID that decides cache behavior. A Bedrock custom model is an ARN that doesn't name the model,
+ * so its configured base model is used instead.
+ */
+export function getCacheCapabilityModelId(
+	provider: string | undefined,
+	modelId: string | undefined,
+	bedrockCustom: { awsBedrockCustomSelected?: boolean; awsBedrockCustomModelBaseId?: string },
+): string | undefined {
+	return provider === "bedrock" && bedrockCustom.awsBedrockCustomSelected && bedrockCustom.awsBedrockCustomModelBaseId
+		? bedrockCustom.awsBedrockCustomModelBaseId
+		: modelId
+}
+
+/**
  * Whether "Keep cache warm while idle" can run: Claude models on providers whose handler resends the
  * request with max_tokens 1 (Anthropic, Vertex, Bedrock Converse). The handler still skips it when thinking is on.
  */
