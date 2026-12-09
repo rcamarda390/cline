@@ -82,6 +82,16 @@ describe("getCacheTimerState", () => {
 		assert.equal(state?.cachedTokens, 5000)
 	})
 
+	it("stays in flight while streaming even after usage and cost were recorded at stream start", () => {
+		const messages = [
+			req(START, { cacheReads: 8000, cacheWrites: 200, cost: 0.004 }),
+			{ ts: START + 1, type: "say", say: "text", text: "partial answer", partial: true } as ClineMessage,
+		]
+		const state = getCacheTimerState({ messages, ttl, now: START + 400_000 })
+		assert.equal(state?.kind, "inflight")
+		assert.equal(state?.cachedTokens, 8200)
+	})
+
 	it("treats cancelled requests as finished", () => {
 		const messages = [req(START, { cacheReads: 0, cacheWrites: 4000, cost: 0.02, cancelReason: "user_cancelled" })]
 		assert.equal(getCacheTimerState({ messages, ttl, now: START + 1000 })?.kind, "warm")

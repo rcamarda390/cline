@@ -54,6 +54,19 @@ describe("CacheTimer", () => {
 		expect(screen.getByTestId("cache-timer").textContent).toBe("●cache")
 	})
 
+	it("hides after a model switch until a request with the new model lands", () => {
+		const messages = [req(START, { cacheReads: 500, cacheWrites: 0, cost: 0.01 })]
+		const { rerender } = render(<CacheTimer messages={messages} modelId="claude-sonnet-5-5" provider="anthropic" />)
+		expect(screen.getByTestId("cache-timer")).toBeTruthy()
+
+		rerender(<CacheTimer messages={messages} modelId="gpt-5.6-sol" provider="openai-native" />)
+		expect(screen.queryByTestId("cache-timer")).toBeNull()
+
+		const next = [...messages, req(START + 5000, { cacheReads: 700, cacheWrites: 0, cost: 0.01 })]
+		rerender(<CacheTimer messages={next} modelId="gpt-5.6-sol" provider="openai-native" />)
+		expect(screen.getByTestId("cache-timer").textContent).toContain("30:05")
+	})
+
 	it("renders nothing for providers without a documented TTL", () => {
 		const messages = [req(START, { cacheReads: 500, cacheWrites: 0, cost: 0.01 })]
 		const { container } = render(<CacheTimer messages={messages} modelId="gemini-3-pro" provider="gemini" />)

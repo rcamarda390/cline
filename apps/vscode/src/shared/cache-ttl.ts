@@ -60,7 +60,11 @@ export interface LastApiReqInfo {
 	ts: number
 	cacheReads: number
 	cacheWrites: number
-	/** True while the request has not been finalized (no cost and no cancel reason yet). */
+	/**
+	 * True while no usage has been recorded yet (no cost and no cancel reason).
+	 * Note: some providers (Anthropic) record cost at stream start, so a request with cost can still be streaming;
+	 * getCacheTimerState also checks for a trailing partial message.
+	 */
 	inFlight: boolean
 }
 
@@ -140,7 +144,9 @@ export function getCacheTimerState(params: {
 			? (cachedTokens * Math.max(0, cacheWritesPrice - cacheReadsPrice)) / 1_000_000
 			: undefined
 
-	if (last.inFlight) {
+	// A trailing partial message means the model is still streaming, even if usage (and cost) already arrived.
+	const isStreaming = messages.length > 0 && messages[messages.length - 1].partial === true
+	if (last.inFlight || isStreaming) {
 		return { kind: "inflight", cachedTokens, rebuildCost }
 	}
 
