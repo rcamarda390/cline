@@ -19,6 +19,15 @@ import { isClaudeOpusAdaptiveThinkingModel, resolveClaudeOpusAdaptiveThinking } 
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
 import { ClineStorageMessage } from "@/shared/messages/content"
 import { fetch } from "@/shared/net"
+import { ClineTool } from "@/shared/tools"
+import {
+	type CacheKeepAliveHandler,
+	type CacheKeepAliveUsage,
+	collectKeepAliveUsage,
+	isClaudeThinkingEnabled,
+	KEEP_ALIVE_MAX_TOKENS,
+	type KeepAliveRequestOverrides,
+} from "../cache-keepalive"
 import { ApiHandler, CommonApiHandlerOptions } from "../index"
 import { withRetry } from "../retry"
 import { ephemeralCacheControl, sanitizeAnthropicMessages } from "../transform/anthropic-format"
@@ -34,9 +43,10 @@ interface AnthropicHandlerOptions extends CommonApiHandlerOptions {
 	thinkingBudgetTokens?: number
 	usePromptCache?: boolean
 	usePromptCache1h?: boolean
+	promptCacheKeepWarm?: boolean
 }
 
-export class AnthropicHandler implements ApiHandler {
+export class AnthropicHandler implements ApiHandler, CacheKeepAliveHandler {
 	private options: AnthropicHandlerOptions
 	private client: Anthropic | undefined
 
@@ -65,6 +75,50 @@ export class AnthropicHandler implements ApiHandler {
 
 	@withRetry()
 	async *createMessage(systemPrompt: string, messages: ClineStorageMessage[], tools?: AnthropicTool[]): ApiStream {
+		yield* this.streamMessage(systemPrompt, messages, tools)
+	}
+
+	getCacheKeepAliveTtlSeconds(): number | undefined {
+		const model = this.getBaseModel()
+		const useFastMode = model.id.endsWith(ANTHROPIC_FAST_MODE_SUFFIX)
+		const baseModelId = useFastMode ? model.id.slice(0, -ANTHROPIC_FAST_MODE_SUFFIX.length) : model.id
+		const modelId = baseModelId.endsWith(CLAUDE_SONNET_1M_SUFFIX)
+			? baseModelId.slice(0, -CLAUDE_SONNET_1M_SUFFIX.length)
+			: baseModelId
+		if (
+			!this.options.promptCacheKeepWarm ||
+			!this.options.usePromptCache ||
+			!model.info.supportsPromptCache ||
+			// Fast mode requests go through the beta client with their own pricing; not kept warm.
+			useFastMode ||
+			isClaudeThinkingEnabled(modelId, model.info, this.options.thinkingBudgetTokens, this.options.reasoningEffort)
+		) {
+			return undefined
+		}
+		return this.isPromptCache1hActive() ? 3600 : 300
+	}
+
+	async keepCacheWarm(
+		systemPrompt: string,
+		messages: ClineStorageMessage[],
+		tools: ClineTool[] | undefined,
+		abortSignal: AbortSignal,
+	): Promise<CacheKeepAliveUsage> {
+		return collectKeepAliveUsage(
+			this.streamMessage(systemPrompt, messages, tools as AnthropicTool[] | undefined, {
+				maxTokens: KEEP_ALIVE_MAX_TOKENS,
+				abortSignal,
+			}),
+			this.getModel().info,
+		)
+	}
+
+	private async *streamMessage(
+		systemPrompt: string,
+		messages: ClineStorageMessage[],
+		tools?: AnthropicTool[],
+		keepAlive?: KeepAliveRequestOverrides,
+	): ApiStream {
 		const client = this.ensureClient()
 
 		const model = this.getModel()
@@ -77,7 +131,10 @@ export class AnthropicHandler implements ApiHandler {
 			: baseModelId
 		const enable1mContextWindow = baseModelId.endsWith(CLAUDE_SONNET_1M_SUFFIX)
 		// Context selection is independent of prompt caching.
-		const requestOptions = enable1mContextWindow ? { headers: { "anthropic-beta": "context-1m-2025-08-07" } } : undefined
+		const contextOptions = enable1mContextWindow ? { headers: { "anthropic-beta": "context-1m-2025-08-07" } } : undefined
+		// Keep-warm pings must not retry: one failure stops keep-warm (SDK default is 2 retries on 429/5xx).
+		const requestOptions = keepAlive ? { ...contextOptions, signal: keepAlive.abortSignal, maxRetries: 0 } : contextOptions
+		const maxTokens = keepAlive?.maxTokens ?? (model.info.maxTokens || 8192)
 		const fastModeBetas = enable1mContextWindow
 			? [ANTHROPIC_FAST_MODE_BETA, "context-1m-2025-08-07"]
 			: [ANTHROPIC_FAST_MODE_BETA]
@@ -123,7 +180,7 @@ export class AnthropicHandler implements ApiHandler {
 			const requestBody: AnthropicMessageCreateParamsStreaming & Record<string, unknown> = {
 				model: modelId,
 				thinking: thinkingConfig,
-				max_tokens: model.info.maxTokens || 8192,
+				max_tokens: maxTokens,
 				// "Thinking isn't compatible with temperature, top_p, or top_k modifications as well as forced tool use."
 				// (https://docs.anthropic.com/en/docs/build-with-claude/extended-thinking#important-considerations-when-using-extended-thinking)
 				// Adaptive Claude Opus models do not support temperature.
@@ -156,7 +213,7 @@ export class AnthropicHandler implements ApiHandler {
 		} else {
 			const requestBody: AnthropicMessageCreateParamsStreaming & Record<string, unknown> = {
 				model: modelId,
-				max_tokens: model.info.maxTokens || 8192,
+				max_tokens: maxTokens,
 				temperature: isAdaptiveThinkingModel ? undefined : reasoningOn ? undefined : 0,
 				system: [{ text: systemPrompt, type: "text" }],
 				messages: sanitizeAnthropicMessages(messages, false),

@@ -153,6 +153,7 @@ function createHandlerForProvider(
 				onRetryAttempt: options.onRetryAttempt,
 				usePromptCache: options.usePromptCache,
 				usePromptCache1h: options.usePromptCache1h,
+				promptCacheKeepWarm: options.promptCacheKeepWarm,
 				apiKey: options.apiKey,
 				anthropicBaseUrl: options.anthropicBaseUrl,
 				apiModelId: mode === "plan" ? options.planModeApiModelId : options.actModeApiModelId,
@@ -186,6 +187,7 @@ function createHandlerForProvider(
 				awsUseGlobalInference: options.awsUseGlobalInference,
 				awsBedrockUsePromptCache: options.usePromptCache,
 				usePromptCache1h: options.usePromptCache1h,
+				promptCacheKeepWarm: options.promptCacheKeepWarm,
 				awsUseProfile: options.awsUseProfile,
 				awsProfile: options.awsProfile,
 				awsBedrockEndpoint: options.awsBedrockEndpoint,
@@ -211,6 +213,7 @@ function createHandlerForProvider(
 				geminiBaseUrl: options.geminiBaseUrl,
 				usePromptCache: options.usePromptCache,
 				usePromptCache1h: options.usePromptCache1h,
+				promptCacheKeepWarm: options.promptCacheKeepWarm,
 				reasoningEffort: mode === "plan" ? options.planModeReasoningEffort : options.actModeReasoningEffort,
 				ulid: options.ulid,
 			})

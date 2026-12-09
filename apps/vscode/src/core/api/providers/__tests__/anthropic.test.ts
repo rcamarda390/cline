@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from "mocha"
 import sinon from "sinon"
-import "should"
+import should from "should"
 import { anthropicModels } from "@shared/api"
 import { ANTHROPIC_FAST_MODE_BETA, AnthropicHandler } from "../anthropic"
 
@@ -337,6 +337,65 @@ describe("AnthropicHandler", () => {
 				usePromptCache1h: true,
 			})
 			cacheOff.getModel().info.should.equal(base)
+		})
+	})
+
+	describe("keep cache warm", () => {
+		const makeHandler = (options: Record<string, unknown> = {}) =>
+			new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-sonnet-4-6",
+				usePromptCache: true,
+				promptCacheKeepWarm: true,
+				...options,
+			})
+
+		it("reports the TTL only when the setting, prompt caching and a non-thinking request allow it", () => {
+			;(makeHandler().getCacheKeepAliveTtlSeconds() as number).should.equal(300)
+			;(makeHandler({ usePromptCache1h: true }).getCacheKeepAliveTtlSeconds() as number).should.equal(3600)
+			should.not.exist(makeHandler({ promptCacheKeepWarm: false }).getCacheKeepAliveTtlSeconds())
+			should.not.exist(makeHandler({ usePromptCache: false }).getCacheKeepAliveTtlSeconds())
+			should.not.exist(makeHandler({ thinkingBudgetTokens: 2048 }).getCacheKeepAliveTtlSeconds())
+			should.not.exist(makeHandler({ apiModelId: "claude-opus-4-6:fast" }).getCacheKeepAliveTtlSeconds())
+		})
+
+		it("resends the cached request with max_tokens 1 and the abort signal, and returns its usage", async () => {
+			const handler = makeHandler()
+			const usageStream = [
+				{
+					type: "message_start",
+					message: { usage: { input_tokens: 4, output_tokens: 0, cache_read_input_tokens: 40_000 } },
+				},
+				{ type: "message_delta", usage: { output_tokens: 1 } },
+			]
+			const create = sinon.stub()
+			create.onFirstCall().resolves(createAsyncIterable())
+			create.onSecondCall().resolves(createAsyncIterable(usageStream))
+			sinon.stub(handler as unknown as { ensureClient: () => unknown }, "ensureClient").returns({
+				messages: { create },
+				beta: { messages: { _client: {}, create: sinon.stub() } },
+			})
+			const messages = [
+				{ role: "user" as const, content: "first" },
+				{ role: "assistant" as const, content: "reply" },
+				{ role: "user" as const, content: "second" },
+			]
+			for await (const _chunk of handler.createMessage("system prompt", messages)) {
+			}
+			const controller = new AbortController()
+			const usage = await handler.keepCacheWarm("system prompt", messages, undefined, controller.signal)
+
+			const [realBody] = create.firstCall.args
+			const [pingBody, pingOptions] = create.secondCall.args
+			pingBody.max_tokens.should.equal(1)
+			const { max_tokens: _a, ...realRest } = realBody
+			const { max_tokens: _b, ...pingRest } = pingBody
+			pingRest.should.deepEqual(realRest)
+			pingOptions.signal.should.equal(controller.signal)
+			pingOptions.maxRetries.should.equal(0)
+			should.not.exist(create.firstCall.args[1]?.maxRetries)
+			usage.should.containDeep({ inputTokens: 4, outputTokens: 1, cacheReadTokens: 40_000, cacheWriteTokens: 0 })
+			usage.totalCost.should.be.above(0)
 		})
 	})
 })

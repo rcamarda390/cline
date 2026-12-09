@@ -137,6 +137,11 @@ import type {
 import { ShowMessageType } from "@/shared/proto/index.host";
 import { Logger } from "@/shared/services/Logger";
 import { Session } from "@/shared/services/Session";
+import {
+	CacheKeepAlive,
+	type CacheKeepAlivePing,
+	type CacheKeepAliveSnapshot,
+} from "./CacheKeepAlive";
 import { RuleContextBuilder } from "../context/instructions/user-instructions/RuleContextBuilder";
 import { ensureLocalClineDirExists } from "../context/instructions/user-instructions/rule-helpers";
 import { discoverAvailableSkills } from "../context/instructions/user-instructions/skills";
@@ -276,6 +281,16 @@ export class Task {
 	 */
 	private useNativeToolCalls = false;
 	private streamHandler: StreamResponseHandler;
+	/** "Keep cache warm while idle": armed after each finished request, stopped by the next one. */
+	private readonly cacheKeepAlive = new CacheKeepAlive({
+		getApi: () => this.api,
+		recordPing: (ping) => this.recordCacheKeepAlivePing(ping),
+		log: (message) => Logger.log(`[Task ${this.taskId}] ${message}`),
+	});
+	/** The request most recently sent, kept so keep-warm can resend it unchanged. */
+	private lastApiRequestSnapshot:
+		| Omit<CacheKeepAliveSnapshot, "requestTs">
+		| undefined;
 
 	private terminalExecutionMode: "vscodeTerminal" | "backgroundExec";
 
@@ -1925,6 +1940,7 @@ export class Task {
 			// This must happen before canceling hooks so that hook catch blocks
 			// can properly detect the abort state
 			this.taskState.abort = true;
+			this.cacheKeepAlive.stop();
 			// Capture the active card before cancellation hooks append activity.
 			const messages = this.messageStateHandler.getClineMessages();
 			const pendingResponse = messages.at(-1);
@@ -2310,7 +2326,43 @@ export class Task {
 		this.taskState.didAutomaticallyRetryFailedApiRequest = true;
 	}
 
+	/** Adds a keep-warm ping's usage to the request it kept warm, so costs and the cache chip stay accurate. */
+	private async recordCacheKeepAlivePing(
+		ping: CacheKeepAlivePing,
+	): Promise<void> {
+		const messages = this.messageStateHandler.getClineMessages();
+		const index = findLastIndex(
+			messages,
+			(m) => m.say === "api_req_started" && m.ts === ping.requestTs,
+		);
+		if (index === -1) {
+			return;
+		}
+		const info: ClineApiReqInfo = JSON.parse(messages[index].text || "{}");
+		const previous = info.keepAlive;
+		await this.messageStateHandler.updateClineMessage(index, {
+			text: JSON.stringify({
+				...info,
+				keepAlive: {
+					pings: ping.pings,
+					cap: ping.cap,
+					lastTs: ping.pingTs,
+					tokensIn: (previous?.tokensIn ?? 0) + ping.usage.inputTokens,
+					tokensOut: (previous?.tokensOut ?? 0) + ping.usage.outputTokens,
+					cacheReads: (previous?.cacheReads ?? 0) + ping.usage.cacheReadTokens,
+					cacheWrites:
+						(previous?.cacheWrites ?? 0) + ping.usage.cacheWriteTokens,
+					cost: (previous?.cost ?? 0) + ping.usage.totalCost,
+				},
+			} satisfies ClineApiReqInfo),
+		});
+		await this.postStateToWebview();
+	}
+
 	async *attemptApiRequest(previousApiReqIndex: number): ApiStream {
+		// A real request refreshes the cache itself; never overlap it with a keep-warm ping.
+		this.cacheKeepAlive.stop();
+		this.lastApiRequestSnapshot = undefined;
 		// Wait for MCP servers to be connected before generating system prompt
 		await pWaitFor(() => this.mcpHub.isConnecting !== true, {
 			timeout: 10_000,
@@ -2531,6 +2583,12 @@ export class Task {
 		// Cline-stored conversation history (ClineStorageMessage[]), so narrow it back for the provider boundary.
 		const truncatedConversationHistory =
 			contextManagementMetadata.truncatedConversationHistory as ClineStorageMessage[];
+		this.lastApiRequestSnapshot = {
+			api: this.api,
+			systemPrompt,
+			messages: [...truncatedConversationHistory],
+			tools,
+		};
 		const stream = this.api.createMessage(
 			systemPrompt,
 			truncatedConversationHistory,
@@ -3869,6 +3927,16 @@ export class Task {
 			// need to call here in case the stream was aborted
 			if (this.taskState.abort) {
 				throw new Error("Cline instance aborted");
+			}
+
+			// Request finished: keep its cache warm while the task idles (no-op unless enabled and supported).
+			const finishedRequestTs =
+				this.messageStateHandler.getClineMessages()[lastApiReqIndex]?.ts;
+			if (this.lastApiRequestSnapshot && finishedRequestTs !== undefined) {
+				this.cacheKeepAlive.start({
+					...this.lastApiRequestSnapshot,
+					requestTs: finishedRequestTs,
+				});
 			}
 
 			// Stored the assistant API response immediately after the stream finishes in the same turn

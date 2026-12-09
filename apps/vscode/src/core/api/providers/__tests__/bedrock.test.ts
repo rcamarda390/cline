@@ -924,6 +924,97 @@ describe("AwsBedrockHandler", () => {
 		})
 	})
 
+	describe("keep cache warm", () => {
+		const keepWarmOptions = {
+			...mockOptions,
+			apiModelId: "anthropic.claude-sonnet-5-5",
+			awsBedrockUsePromptCache: true,
+			promptCacheKeepWarm: true,
+			thinkingBudgetTokens: 0,
+		}
+
+		it("reports the TTL only for Claude with prompt caching, the setting on and thinking off", () => {
+			;(new AwsBedrockHandler(keepWarmOptions).getCacheKeepAliveTtlSeconds() as number).should.equal(300)
+			;(
+				new AwsBedrockHandler({ ...keepWarmOptions, usePromptCache1h: true }).getCacheKeepAliveTtlSeconds() as number
+			).should.equal(3600)
+			should.not.exist(
+				new AwsBedrockHandler({ ...keepWarmOptions, promptCacheKeepWarm: false }).getCacheKeepAliveTtlSeconds(),
+			)
+			should.not.exist(
+				new AwsBedrockHandler({ ...keepWarmOptions, awsBedrockUsePromptCache: false }).getCacheKeepAliveTtlSeconds(),
+			)
+			should.not.exist(
+				new AwsBedrockHandler({ ...keepWarmOptions, apiModelId: "amazon.nova-pro-v1:0" }).getCacheKeepAliveTtlSeconds(),
+			)
+			should.not.exist(
+				new AwsBedrockHandler({ ...keepWarmOptions, thinkingBudgetTokens: 2048 }).getCacheKeepAliveTtlSeconds(),
+			)
+		})
+
+		it("uses the custom profile's base model to decide", () => {
+			const handler = new AwsBedrockHandler({
+				...keepWarmOptions,
+				apiModelId: "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/p",
+				awsBedrockCustomSelected: true,
+				awsBedrockCustomModelBaseId: "anthropic.claude-opus-5-5" as any,
+			})
+			;(handler.getCacheKeepAliveTtlSeconds() as number).should.equal(300)
+		})
+
+		it("sends the same Converse request with maxTokens 1 and the abort signal, and returns its usage", async () => {
+			const handler = new AwsBedrockHandler(keepWarmOptions)
+			const sent: Array<{ command: any; options: any }> = []
+			handler["getBedrockClient"] = async () =>
+				({
+					send: async (command: any, options: any) => {
+						sent.push({ command, options })
+						return {
+							stream: (async function* () {
+								yield {
+									metadata: { usage: { inputTokens: 3, outputTokens: 1, cacheReadInputTokens: 30_000 } },
+								}
+							})(),
+						}
+					},
+				}) as any
+			const messages: ClineStorageMessage[] = [
+				{ role: "user", content: "first" },
+				{ role: "assistant", content: "reply" },
+				{ role: "user", content: "second" },
+			]
+			await collectGeneratorResults(handler.createMessage("system", messages))
+			const controller = new AbortController()
+			const usage = await handler.keepCacheWarm("system", messages, undefined, controller.signal)
+
+			sent.should.have.length(2)
+			const real = sent[0].command.input
+			const ping = sent[1].command.input
+			ping.inferenceConfig.maxTokens.should.equal(1)
+			const { inferenceConfig: realInference, ...realRest } = real
+			const { inferenceConfig: pingInference, ...pingRest } = ping
+			pingRest.should.deepEqual(realRest)
+			pingInference.should.deepEqual({ ...realInference, maxTokens: 1 })
+			sent[1].options.abortSignal.should.equal(controller.signal)
+			usage.should.containDeep({ inputTokens: 3, outputTokens: 1, cacheReadTokens: 30_000 })
+		})
+
+		it("throws on a stream error so keep-warm stops", async () => {
+			const handler = new AwsBedrockHandler(keepWarmOptions)
+			handler["getBedrockClient"] = async () =>
+				({
+					send: async () => ({
+						stream: (async function* () {
+							yield { throttlingException: { message: "Too many requests" } }
+						})(),
+					}),
+				}) as any
+			await handler
+				.keepCacheWarm("system", [{ role: "user", content: "hi" }], undefined, new AbortController().signal)
+				.should.be.rejectedWith(/Throttling/)
+		})
+	})
+
 	describe("Claude Haiku 5.5 1M context", () => {
 		it("should send the 1M beta with the stripped model id", async () => {
 			const handler = new AwsBedrockHandler({

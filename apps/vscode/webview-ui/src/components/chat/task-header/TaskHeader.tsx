@@ -1,5 +1,5 @@
 import { MessageTimestamp } from "../MessageTimestamp"
-import { resolvePromptCache1hPreference } from "@shared/cache-ttl"
+import { getCacheCapabilityModelId, resolvePromptCache1hPreference } from "@shared/cache-ttl"
 import { ClineMessage } from "@shared/ExtensionMessage"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import React, { useCallback, useLayoutEffect, useMemo, useState } from "react"
@@ -99,6 +99,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 	const { selectedProvider, selectedModelId, selectedModelInfo } = normalizeApiConfiguration(apiConfiguration, mode)
 	const usePromptCache1h = resolvePromptCache1hPreference(apiConfiguration, mode, planActSeparateModelsSetting)
 	const modeFields = getModeSpecificFields(apiConfiguration, mode)
+	const cacheTimerModelId = getCacheCapabilityModelId(selectedProvider, selectedModelId, modeFields)
 
 	const isCostAvailable =
 		(totalCost &&
@@ -181,7 +182,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 							cacheWritesPrice={selectedModelInfo?.cacheWritesPrice}
 							inputPrice={selectedModelInfo?.inputPrice}
 							messages={clineMessages}
-							modelId={selectedModelId}
+							modelId={cacheTimerModelId}
 							provider={selectedProvider}
 							usePromptCache1h={usePromptCache1h}
 						/>

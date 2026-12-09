@@ -99,6 +99,7 @@ describe("Chat usability lifecycle and persistence", () => {
 		task.diffViewProvider = { async revertChanges() {} }
 		task.mcpHub = { clearNotificationCallback() {} }
 		task.presentationScheduler = { async dispose() {} }
+		task.cacheKeepAlive = { stop() {} }
 		await task.abortTask()
 		// Stream cleanup may clear partial later; it must not turn interruption into success.
 		await handler.updateClineMessage(1, { partial: false })

@@ -362,12 +362,28 @@ export interface ClineApiReqInfo {
 	cost?: number
 	cancelReason?: ClineApiReqCancelReason
 	streamingFailedMessage?: string
+	/** Keep-warm pings sent after this request while the task was idle ("Keep cache warm while idle"). */
+	keepAlive?: ClineCacheKeepAliveInfo
 	retryStatus?: {
 		attempt: number
 		maxAttempts: number
 		delaySec: number
 		errorSnippet?: string
 	}
+}
+
+export interface ClineCacheKeepAliveInfo {
+	/** Pings sent so far for this request. */
+	pings: number
+	/** Most pings allowed in a row before the cache is left to expire. */
+	cap: number
+	/** Start time (ms) of the latest successful ping; the cache TTL restarts from here. */
+	lastTs: number
+	tokensIn: number
+	tokensOut: number
+	cacheReads: number
+	cacheWrites: number
+	cost: number
 }
 
 export interface ClineSubagentUsageInfo {

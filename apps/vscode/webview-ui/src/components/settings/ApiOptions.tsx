@@ -1,4 +1,4 @@
-import { supportsPromptCache1h } from "@shared/cache-ttl"
+import { supportsCacheKeepWarm, supportsPromptCache1h } from "@shared/cache-ttl"
 import { StringRequest } from "@shared/proto/cline/common"
 import PROVIDERS from "@shared/providers/providers.json"
 import { Mode } from "@shared/storage/types"
@@ -158,6 +158,8 @@ const ApiOptions = ({
 		selectedProvider === "bedrock" && bedrockCustomSelected ? bedrockCustomBaseModelId : selectedModelId
 	const showPromptCache1hControl =
 		showPromptCacheControl && promptCacheOnForMode && supportsPromptCache1h(selectedProvider, promptCache1hModelId)
+	const showCacheKeepWarmControl =
+		showPromptCacheControl && promptCacheOnForMode && supportsCacheKeepWarm(selectedProvider, promptCache1hModelId)
 
 	const [_ollamaModels, setOllamaModels] = useState<string[]>([])
 
@@ -671,6 +673,24 @@ const ApiOptions = ({
 						Keeps the cache for 1 hour instead of 5 minutes. Cache writes cost 2× input instead of 1.25×; reads cost
 						the same. Worth it when you often pause more than 5 minutes between messages. Changing this mid-task
 						rewrites the cache once.
+					</p>
+				</div>
+			)}
+
+			{showCacheKeepWarmControl && (
+				<div className="flex flex-col gap-1 ml-6">
+					<VSCodeCheckbox
+						checked={apiConfiguration?.promptCacheKeepWarm === true}
+						data-testid="prompt-cache-keep-warm-checkbox"
+						onChange={(e: any) => handleFieldChange("promptCacheKeepWarm", e.target.checked === true)}>
+						Keep cache warm while idle
+					</VSCodeCheckbox>
+					<p className="text-xs text-description m-0">
+						While a task waits for you, resends the last request with a 1-token answer just before the cache expires,
+						up to 6 times in a row. Each ping is billed as a cache read of the whole prompt (about 0.1× input) and
+						counts against your rate limits; ping costs are added to the task total. Stops on your next message, on
+						cancel, on any error, or when thinking is on. Check that automated requests are allowed by your
+						organization's API usage policy before turning this on.
 					</p>
 				</div>
 			)}
