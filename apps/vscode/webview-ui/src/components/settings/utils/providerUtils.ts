@@ -74,6 +74,7 @@ import {
 	wandbModels,
 	xaiDefaultModelId,
 	xaiModels,
+	withBedrockRegionPricing,
 } from "@shared/api";
 import type { Mode } from "@shared/storage/types";
 import * as reasoningSupport from "@shared/utils/reasoning-support";
@@ -255,13 +256,25 @@ export function normalizeApiConfiguration(
 				return {
 					selectedProvider: provider,
 					selectedModelId: modelId || bedrockDefaultModelId,
-					selectedModelInfo:
+					selectedModelInfo: withBedrockRegionPricing(
 						(baseModelId &&
 							bedrockModels[baseModelId as keyof typeof bedrockModels]) ||
-						bedrockModels[bedrockDefaultModelId],
+							bedrockModels[bedrockDefaultModelId],
+						apiConfiguration?.awsRegion,
+					),
 				};
 			}
-			return getProviderData(bedrockModels, bedrockDefaultModelId);
+			const bedrockData = getProviderData(
+				bedrockModels,
+				bedrockDefaultModelId,
+			);
+			return {
+				...bedrockData,
+				selectedModelInfo: withBedrockRegionPricing(
+					bedrockData.selectedModelInfo,
+					apiConfiguration?.awsRegion,
+				),
+			};
 		}
 		case "vertex": {
 			const vertexCustomModelSelected =

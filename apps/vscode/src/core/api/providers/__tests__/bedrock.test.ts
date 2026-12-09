@@ -1,10 +1,11 @@
 import { ConverseStreamCommand } from "@aws-sdk/client-bedrock-runtime"
-import { bedrockModels, vertexGlobalModels, vertexModels } from "@shared/api"
+import { bedrockModels, vertexGlobalModels, vertexModels, withBedrockRegionPricing } from "@shared/api"
 import should from "should"
 import { Readable } from "stream"
+import { getContextWindowInfo } from "@/core/context/context-management/context-window-utils"
 import type { ClineStorageMessage } from "@/shared/messages/content"
 import type { AwsBedrockHandlerOptions } from "../bedrock"
-import { AwsBedrockHandler } from "../bedrock"
+import { AwsBedrockHandler, getBedrockOpenAiGpt5ReasoningFields, isBedrockOpenAiGpt5Model } from "../bedrock"
 
 describe("AwsBedrockHandler", () => {
 	// Helper function to create a mock stream
@@ -401,7 +402,7 @@ describe("AwsBedrockHandler", () => {
 			for (const id of gptIds) {
 				keys.should.containEql(id)
 				const m = bedrockModels[id]
-				m.contextWindow.should.equal(1_050_000)
+				m.contextWindow.should.equal(272_000)
 				m.maxTokens.should.equal(128_000)
 				m.supportsImages.should.equal(true)
 				m.supportsPromptCache.should.equal(false)
@@ -438,8 +439,9 @@ describe("AwsBedrockHandler", () => {
 					awsBedrockCustomSelected: true,
 					awsBedrockCustomModelBaseId: baseId,
 				})
+				const govInfo = withBedrockRegionPricing(bedrockModels[baseId], "us-gov-west-1")
 				handler.getModel().id.should.equal(profileArn)
-				handler.getModel().info.should.equal(bedrockModels[baseId])
+				handler.getModel().info.should.deepEqual(govInfo)
 				;(await handler.getModelId()).should.equal(profileArn)
 
 				const sent = capture(handler, [
@@ -484,11 +486,113 @@ describe("AwsBedrockHandler", () => {
 				const usage = results.find((r) => r.type === "usage")
 				usage.inputTokens.should.equal(1000)
 				usage.totalCost.should.be.approximately(
-					(1000 * bedrockModels[baseId].inputPrice + 100 * bedrockModels[baseId].outputPrice) / 1_000_000,
+					(1000 * bedrockModels[baseId].govCloudPricing!.inputPrice +
+						100 * bedrockModels[baseId].govCloudPricing!.outputPrice) /
+						1_000_000,
 					1e-12,
 				)
 			})
 		}
+
+		const allGptIds = gptIds.flatMap((id) => [id, `${id}:1m`] as const)
+
+		it("adds 272K base and 900K :1m entries that never exceed the shared 1.05M input+output limit", () => {
+			for (const id of gptIds) {
+				bedrockModels[`${id}:1m`].contextWindow.should.equal(900_000)
+				bedrockModels[`${id}:1m`].maxTokens.should.equal(128_000)
+				isBedrockOpenAiGpt5Model(`${id}:1m`).should.equal(true)
+			}
+			for (const id of allGptIds) {
+				const info = bedrockModels[id]
+				;(info.contextWindow + info.maxTokens).should.be.belowOrEqual(1_050_000)
+				const { maxAllowedSize } = getContextWindowInfo({ getModel: () => ({ id, info }) } as any)
+				;(maxAllowedSize + info.maxTokens).should.be.belowOrEqual(1_050_000)
+			}
+			isBedrockOpenAiGpt5Model("openai.gpt-oss-120b").should.equal(false)
+		})
+
+		it("uses GovCloud prices only in us-gov-* regions without mutating bedrockModels", () => {
+			const expected = {
+				"openai.gpt-5.6-luna": [0.27, 1.62, 0.027, 0.54, 2.43, 0.054],
+				"openai.gpt-5.6-terra": [2.7, 16.2, 0.27, 5.4, 24.3, 0.54],
+				"openai.gpt-5.4": [3.375, 20.25, 0.3375, 6.75, 30.375, 0.675],
+			} as const
+			for (const id of allGptIds) {
+				const base = id.replace(":1m", "") as keyof typeof expected
+				const [inP, outP, cacheP, inLong, outLong, cacheLong] = expected[base]
+				const before = JSON.stringify(bedrockModels[id])
+				const gov = new AwsBedrockHandler({ ...mockOptions, apiModelId: id, awsRegion: "us-gov-west-1" }).getModel().info
+				gov.inputPrice!.should.equal(inP)
+				gov.outputPrice!.should.equal(outP)
+				gov.cacheReadsPrice!.should.equal(cacheP)
+				gov.tiers![1].should.containDeep({ inputPrice: inLong, outputPrice: outLong, cacheReadsPrice: cacheLong })
+				gov.contextWindow!.should.equal(bedrockModels[id].contextWindow)
+				const commercial = new AwsBedrockHandler({ ...mockOptions, apiModelId: id, awsRegion: "us-east-1" }).getModel().info
+				commercial.should.equal(bedrockModels[id])
+				JSON.stringify(bedrockModels[id]).should.equal(before)
+			}
+			// Models without govCloudPricing are unchanged in GovCloud.
+			const claude = new AwsBedrockHandler({
+				...mockOptions,
+				apiModelId: "anthropic.claude-sonnet-5-5",
+				awsRegion: "us-gov-west-1",
+			}).getModel().info
+			claude.should.equal(bedrockModels["anthropic.claude-sonnet-5-5"])
+		})
+
+		it("bills GovCloud requests above 272K input at the gov long-context tier", async () => {
+			const handler = new AwsBedrockHandler({ ...mockOptions, apiModelId: "openai.gpt-5.4:1m", awsRegion: "us-gov-west-1" })
+			capture(handler, [
+				{ messageStop: { stopReason: "end_turn" } },
+				{ metadata: { usage: { inputTokens: 300_000, outputTokens: 1000 } } },
+			])
+			const results = await collectGeneratorResults(handler.createMessage("sys", [{ role: "user", content: "hi" }]))
+			const usage = results.find((r) => r.type === "usage")
+			usage.totalCost.should.be.approximately((300_000 * 6.75 + 1000 * 30.375) / 1_000_000, 1e-9)
+		})
+
+		it("strips :1m before sending non-custom IDs and passes custom ARNs through unchanged", async () => {
+			const nonCustom = new AwsBedrockHandler({ ...mockOptions, apiModelId: "openai.gpt-5.4:1m", awsRegion: "us-gov-west-1" })
+			;(await nonCustom.getModelId()).should.equal("us-gov.openai.gpt-5.4:1m")
+			const sent = capture(nonCustom, [{ messageStop: { stopReason: "end_turn" } }])
+			await collectGeneratorResults(nonCustom.createMessage("sys", [{ role: "user", content: "hi" }]))
+			sent[0].input.modelId.should.equal("us-gov.openai.gpt-5.4")
+
+			const custom = new AwsBedrockHandler({
+				...mockOptions,
+				apiModelId: profileArn,
+				awsRegion: "us-gov-west-1",
+				awsBedrockCustomSelected: true,
+				awsBedrockCustomModelBaseId: "openai.gpt-5.6-terra:1m",
+			})
+			custom.getModel().info.contextWindow!.should.equal(900_000)
+			const customSent = capture(custom, [{ messageStop: { stopReason: "end_turn" } }])
+			await collectGeneratorResults(custom.createMessage("sys", [{ role: "user", content: "hi" }]))
+			customSent[0].should.be.instanceOf(ConverseStreamCommand)
+			customSent[0].input.modelId.should.equal(profileArn)
+		})
+
+		it("sends reasoning effort explicitly (including none) and nothing when unset or unsupported", async () => {
+			for (const effort of ["none", "low", "medium", "high", "xhigh"]) {
+				const handler = new AwsBedrockHandler({
+					...mockOptions,
+					apiModelId: "openai.gpt-5.6-luna",
+					awsRegion: "us-gov-west-1",
+					reasoningEffort: effort,
+				})
+				const sent = capture(handler, [{ messageStop: { stopReason: "end_turn" } }])
+				await collectGeneratorResults(handler.createMessage("sys", [{ role: "user", content: "hi" }]))
+				sent[0].input.additionalModelRequestFields.should.deepEqual({ reasoning: { effort } })
+				should.not.exist(getBedrockOpenAiGpt5ReasoningFields(effort, false))
+			}
+			for (const effort of [undefined, "", "max", "bogus"]) {
+				should.not.exist(getBedrockOpenAiGpt5ReasoningFields(effort))
+				const handler = new AwsBedrockHandler({ ...mockOptions, apiModelId: "openai.gpt-5.4", reasoningEffort: effort })
+				const sent = capture(handler, [{ messageStop: { stopReason: "end_turn" } }])
+				await collectGeneratorResults(handler.createMessage("sys", [{ role: "user", content: "hi" }]))
+				should.not.exist(sent[0].input.additionalModelRequestFields)
+			}
+		})
 
 		it("routes bare GPT-5.x IDs through the us-gov. geo profile in GovCloud", async () => {
 			for (const id of gptIds) {
