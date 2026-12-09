@@ -1,0 +1,62 @@
+import type { ClineMessage } from "@shared/ExtensionMessage"
+import { act, render, screen } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import CacheTimer from "./CacheTimer"
+
+const START = new Date("2026-12-09T12:00:00Z").getTime()
+
+const req = (ts: number, data: Record<string, unknown>): ClineMessage => ({
+	ts,
+	type: "say",
+	say: "api_req_started",
+	text: JSON.stringify(data),
+})
+
+describe("CacheTimer", () => {
+	beforeEach(() => {
+		vi.useFakeTimers()
+		vi.setSystemTime(START)
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	it("counts down, turns to warning, then cold with rebuild estimate", () => {
+		const messages = [req(START, { cacheReads: 90_000, cacheWrites: 10_000, cost: 0.05 })]
+		render(
+			<CacheTimer
+				cacheReadsPrice={0.3}
+				cacheWritesPrice={3.75}
+				messages={messages}
+				modelId="claude-sonnet-5-5"
+				provider="anthropic"
+			/>,
+		)
+		const chip = screen.getByTestId("cache-timer")
+		expect(chip.textContent).toContain("5:00")
+		expect(chip.getAttribute("aria-label")).toBe("Prompt cache warm")
+
+		act(() => {
+			vi.advanceTimersByTime(201_000)
+		})
+		expect(chip.textContent).toContain("1:39")
+		expect(chip.getAttribute("aria-label")).toBe("Prompt cache expiring")
+
+		act(() => {
+			vi.advanceTimersByTime(100_000)
+		})
+		expect(screen.getByTestId("cache-timer").textContent).toContain("cold ~$0.34")
+	})
+
+	it("shows the in-flight marker without a countdown", () => {
+		const messages = [req(START - 10_000, { cacheReads: 500, cacheWrites: 0, cost: 0.01 }), req(START, {})]
+		render(<CacheTimer messages={messages} modelId="claude-sonnet-5-5" provider="anthropic" />)
+		expect(screen.getByTestId("cache-timer").textContent).toBe("●cache")
+	})
+
+	it("renders nothing for providers without a documented TTL", () => {
+		const messages = [req(START, { cacheReads: 500, cacheWrites: 0, cost: 0.01 })]
+		const { container } = render(<CacheTimer messages={messages} modelId="gemini-3-pro" provider="gemini" />)
+		expect(container.innerHTML).toBe("")
+	})
+})

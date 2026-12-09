@@ -11,6 +11,7 @@ import CopyTaskButton from "./buttons/CopyTaskButton"
 import DeleteTaskButton from "./buttons/DeleteTaskButton"
 import NewTaskButton from "./buttons/NewTaskButton"
 import OpenDiskConversationHistoryButton from "./buttons/OpenDiskConversationHistoryButton"
+import CacheTimer from "./CacheTimer"
 import { CheckpointError } from "./CheckpointError"
 import ContextWindow from "./ContextWindow"
 import { FocusChain } from "./FocusChain"
@@ -50,6 +51,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 	const {
 		showUserMessageTimestamps,
 		apiConfiguration,
+		clineMessages,
 		currentTaskItem,
 		checkpointManagerErrorMessage,
 		focusChainSettings,
@@ -92,7 +94,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 	}, [isHighlightedTextExpanded])
 
 	// Simplified computed values
-	const { selectedModelInfo } = normalizeApiConfiguration(apiConfiguration, mode)
+	const { selectedProvider, selectedModelId, selectedModelInfo } = normalizeApiConfiguration(apiConfiguration, mode)
 	const modeFields = getModeSpecificFields(apiConfiguration, mode)
 
 	const isCostAvailable =
@@ -171,6 +173,13 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 						)}
 					</div>
 					<div className="inline-flex items-center justify-end select-none shrink-0">
+						<CacheTimer
+							cacheReadsPrice={selectedModelInfo?.cacheReadsPrice}
+							cacheWritesPrice={selectedModelInfo?.cacheWritesPrice}
+							messages={clineMessages}
+							modelId={selectedModelId}
+							provider={selectedProvider}
+						/>
 						{isCostAvailable && (
 							<div
 								className="mx-1 px-1 py-0.25 rounded-full inline-flex shrink-0 text-badge-background bg-badge-foreground/80 items-center"
