@@ -1290,6 +1290,60 @@ export const bedrockModels = {
 		cacheWritesPrice: 0,
 		cacheReadsPrice: 0,
 	},
+	// OpenAI GPT-5.x on Bedrock Runtime (Converse/ConverseStream). Bare IDs are not invocable in-region:
+	// use a geo/global inference profile (us-gov. in GovCloud) or an application inference profile ARN.
+	// Prices: AWS model cards, Standard tier, commercial in-region/geo, $/1M; long-context rate applies
+	// to the whole request once input exceeds 272K. Explicit prompt caching is Responses-API only, so
+	// supportsPromptCache is false; implicit cache reads are still billed at cacheReadsPrice.
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-luna.html
+	"openai.gpt-5.6-luna": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		inputPrice: 0.22,
+		outputPrice: 1.32,
+		cacheReadsPrice: 0.022,
+		tiers: [
+			{ contextWindow: 272_000, inputPrice: 0.22, outputPrice: 1.32, cacheReadsPrice: 0.022 },
+			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 0.44, outputPrice: 1.98, cacheReadsPrice: 0.044 },
+		],
+		supportsGlobalEndpoint: true,
+		description: "OpenAI GPT-5.6 Luna (nano tier) via Bedrock Runtime Converse",
+	},
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html
+	"openai.gpt-5.6-terra": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		inputPrice: 2.2,
+		outputPrice: 13.2,
+		cacheReadsPrice: 0.22,
+		tiers: [
+			{ contextWindow: 272_000, inputPrice: 2.2, outputPrice: 13.2, cacheReadsPrice: 0.22 },
+			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 4.4, outputPrice: 19.8, cacheReadsPrice: 0.44 },
+		],
+		supportsGlobalEndpoint: true,
+		description: "OpenAI GPT-5.6 Terra (mini tier) via Bedrock Runtime Converse",
+	},
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-54.html
+	// 1,050,000 tokens is shared between input and output for this model.
+	"openai.gpt-5.4": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		inputPrice: 2.75,
+		outputPrice: 16.5,
+		cacheReadsPrice: 0.275,
+		tiers: [
+			{ contextWindow: 272_000, inputPrice: 2.75, outputPrice: 16.5, cacheReadsPrice: 0.275 },
+			{ contextWindow: Number.MAX_SAFE_INTEGER, inputPrice: 5.5, outputPrice: 24.75, cacheReadsPrice: 0.55 },
+		],
+		supportsGlobalEndpoint: true,
+		description: "OpenAI GPT-5.4 via Bedrock Runtime Converse",
+	},
 	"qwen.qwen3-235b-a22b-2507-v1:0": {
 		maxTokens: 131072,
 		contextWindow: 262144,
