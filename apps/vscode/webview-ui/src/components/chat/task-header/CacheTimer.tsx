@@ -1,7 +1,9 @@
 import {
+	type CacheTimerColor,
 	type CacheTimerState,
 	findLastApiRequests,
 	formatCacheCountdown,
+	getCacheTimerColor,
 	getCacheTimerState,
 	getCacheTtl,
 	getExpiringThresholdSeconds,
@@ -26,6 +28,14 @@ const KIND_STYLE: Record<CacheTimerState["kind"], { icon: string; color: string 
 	warm: { icon: "◉", color: "var(--vscode-descriptionForeground)" },
 	expiring: { icon: "◎", color: "var(--vscode-editorWarning-foreground)" },
 	cold: { icon: "○", color: "var(--vscode-errorForeground)" },
+}
+
+// Countdown colors by share of the TTL used (see getCacheTimerColor).
+const COUNTDOWN_COLOR: Record<CacheTimerColor, string> = {
+	green: "var(--vscode-charts-green, #89d185)",
+	yellow: "var(--vscode-charts-yellow, #cca700)",
+	red: "var(--vscode-charts-red, #f14c4c)",
+	flash: "var(--vscode-charts-red, #f14c4c)",
 }
 
 const formatCost = (cost: number) => (cost >= 0.01 ? cost.toFixed(2) : cost.toFixed(4))
@@ -86,7 +96,9 @@ const CacheTimer: React.FC<CacheTimerProps> = ({
 		return null
 	}
 
-	const { icon, color } = KIND_STYLE[state.kind]
+	const { icon } = KIND_STYLE[state.kind]
+	const countdownColor = isCounting ? getCacheTimerColor(state.remainingSeconds ?? 0, ttl.seconds) : undefined
+	const color = countdownColor ? COUNTDOWN_COLOR[countdownColor] : KIND_STYLE[state.kind].color
 	let label: string
 	if (state.kind === "inflight") {
 		label = "cache"
@@ -110,6 +122,7 @@ const CacheTimer: React.FC<CacheTimerProps> = ({
 					</span>
 					<span>Cached tokens: {state.cachedTokens.toLocaleString()}</span>
 					{state.rebuildCost !== undefined && <span>Rebuild if cold: ~${formatCost(state.rebuildCost)}</span>}
+					<span>Green to 50% used, yellow to 75%, red after, flashing in the last 5%</span>
 					<span>Expiring warning below {formatCacheCountdown(getExpiringThresholdSeconds(ttl.seconds))}</span>
 					{state.keepAlive && (
 						<span>
@@ -122,7 +135,8 @@ const CacheTimer: React.FC<CacheTimerProps> = ({
 			<TooltipTrigger asChild>
 				<span
 					aria-label={`Prompt cache ${state.kind}`}
-					className="mx-1 px-1 py-0.25 inline-flex shrink-0 items-center gap-0.5 text-xs sm:text-sm tabular-nums"
+					className={`mx-1 px-1 py-0.25 inline-flex shrink-0 items-center gap-0.5 text-[0.9375rem] sm:text-[1.09375rem] tabular-nums${countdownColor === "flash" ? " motion-safe:animate-pulse" : ""}`}
+					data-color={countdownColor}
 					data-testid="cache-timer"
 					style={{ color }}>
 					<span aria-hidden="true">{icon}</span>

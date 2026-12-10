@@ -35,15 +35,31 @@ describe("CacheTimer", () => {
 		const chip = screen.getByTestId("cache-timer")
 		expect(chip.textContent).toContain("5:00")
 		expect(chip.getAttribute("aria-label")).toBe("Prompt cache warm")
+		expect(chip.getAttribute("data-color")).toBe("green")
 
 		act(() => {
 			vi.advanceTimersByTime(201_000)
 		})
 		expect(chip.textContent).toContain("1:39")
-		expect(chip.getAttribute("aria-label")).toBe("Prompt cache expiring")
+		expect(chip.getAttribute("aria-label")).toBe("Prompt cache warm")
+		expect(chip.getAttribute("data-color")).toBe("yellow")
 
 		act(() => {
-			vi.advanceTimersByTime(100_000)
+			vi.advanceTimersByTime(30_000)
+		})
+		expect(chip.getAttribute("aria-label")).toBe("Prompt cache expiring")
+		expect(chip.getAttribute("data-color")).toBe("red")
+		expect(chip.className).not.toContain("animate-pulse")
+
+		act(() => {
+			vi.advanceTimersByTime(56_000)
+		})
+		expect(chip.textContent).toContain("0:13")
+		expect(chip.getAttribute("data-color")).toBe("flash")
+		expect(chip.className).toContain("animate-pulse")
+
+		act(() => {
+			vi.advanceTimersByTime(14_000)
 		})
 		expect(screen.getByTestId("cache-timer").textContent).toContain("cold ~$0.34")
 	})
@@ -93,6 +109,12 @@ describe("CacheTimer", () => {
 		const next = [...messages, req(START + 5000, { cacheReads: 700, cacheWrites: 0, cost: 0.01 })]
 		rerender(<CacheTimer messages={next} modelId="gpt-5.6-sol" provider="openai-native" />)
 		expect(screen.getByTestId("cache-timer").textContent).toContain("30:05")
+	})
+
+	it("shows a countdown for non-Claude models on Cline's inference provider", () => {
+		const messages = [req(START, { cacheReads: 500, cacheWrites: 0, cost: 0.01 })]
+		render(<CacheTimer messages={messages} modelId="google/gemini-3-pro" provider="cline" />)
+		expect(screen.getByTestId("cache-timer").textContent).toContain("5:00")
 	})
 
 	it("renders nothing for providers without a documented TTL", () => {

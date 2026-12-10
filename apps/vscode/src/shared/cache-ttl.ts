@@ -128,10 +128,16 @@ export function getCacheTtl(provider: string | undefined, modelId: string | unde
 	switch (provider) {
 		case "anthropic":
 			return FIVE_MINUTES
+		case "cline":
+			// Cline's inference provider reports cache usage for every model: Claude 5m breakpoints,
+			// OpenAI GPT by version, and approximate 5m for the rest (implicit provider caches).
+			if (isClaudeModel(id)) {
+				return FIVE_MINUTES
+			}
+			return getOpenAiGptTtl(id) ?? FIVE_MINUTES_APPROX
 		case "vertex":
 		case "bedrock":
 		case "openrouter":
-		case "cline":
 			// Only Claude models get cache_control / cachePoint breakpoints (5m ephemeral, refreshed on hit).
 			return isClaudeModel(id) ? FIVE_MINUTES : undefined
 		case "openai-native":
@@ -225,8 +231,22 @@ export interface CacheTimerState {
 	keepAlive?: { pings: number; cap: number }
 }
 
-/** Below this many seconds the chip switches to the "expiring" warning. */
-export const getExpiringThresholdSeconds = (ttlSeconds: number) => Math.max(60, ttlSeconds / 3)
+/** Below this many seconds (last 25% of the TTL) the chip switches to the "expiring" warning. */
+export const getExpiringThresholdSeconds = (ttlSeconds: number) => ttlSeconds / 4
+
+export type CacheTimerColor = "green" | "yellow" | "red" | "flash"
+
+/** Countdown color by share of the TTL used: green to 50%, yellow to 75%, red above, flashing red above 95%. */
+export function getCacheTimerColor(remainingSeconds: number, ttlSeconds: number): CacheTimerColor {
+	const used = 1 - remainingSeconds / ttlSeconds
+	if (used > 0.95) {
+		return "flash"
+	}
+	if (used > 0.75) {
+		return "red"
+	}
+	return used > 0.5 ? "yellow" : "green"
+}
 
 /**
  * Pure state calculation for the prompt-cache timer chip.
