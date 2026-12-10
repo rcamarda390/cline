@@ -5,6 +5,7 @@ import { anthropicModels } from "../api"
 import {
 	formatCacheCountdown,
 	getCacheCapabilityModelId,
+	getCacheTimerColor,
 	getCacheTimerState,
 	getCacheTtl,
 	resolvePromptCache1hPreference,
@@ -43,6 +44,13 @@ describe("getCacheTtl", () => {
 		assert.equal(getCacheTtl("openrouter", "google/gemini-3-pro"), undefined)
 	})
 
+	it("covers every model on Cline's inference provider", () => {
+		assert.deepEqual(getCacheTtl("cline", "openai/gpt-5.6-sol"), { seconds: 1800, approx: false })
+		assert.deepEqual(getCacheTtl("cline", "openai/gpt-5.5"), { seconds: 300, approx: true })
+		assert.deepEqual(getCacheTtl("cline", "google/gemini-3-pro"), { seconds: 300, approx: true })
+		assert.deepEqual(getCacheTtl("cline", "x-ai/grok-5"), { seconds: 300, approx: true })
+	})
+
 	it("uses 30m for OpenAI GPT-5.6+ and approximate 5m before", () => {
 		assert.deepEqual(getCacheTtl("openai-native", "gpt-5.6-sol"), { seconds: 1800, approx: false })
 		assert.deepEqual(getCacheTtl("openai-native", "gpt-5.5"), { seconds: 300, approx: true })
@@ -53,6 +61,18 @@ describe("getCacheTtl", () => {
 		for (const provider of ["gemini", "deepseek", "xai", "mistral", "zai", "lmstudio", "openai", undefined]) {
 			assert.equal(getCacheTtl(provider, "any-model"), undefined, String(provider))
 		}
+	})
+})
+
+describe("getCacheTimerColor", () => {
+	it("is green to 50% used, yellow to 75%, red above, flashing above 95%", () => {
+		assert.equal(getCacheTimerColor(300, 300), "green")
+		assert.equal(getCacheTimerColor(150, 300), "green")
+		assert.equal(getCacheTimerColor(149, 300), "yellow")
+		assert.equal(getCacheTimerColor(75, 300), "yellow")
+		assert.equal(getCacheTimerColor(74, 300), "red")
+		assert.equal(getCacheTimerColor(15, 300), "red")
+		assert.equal(getCacheTimerColor(14, 300), "flash")
 	})
 })
 
@@ -75,9 +95,9 @@ describe("getCacheTimerState", () => {
 		assert.equal(warm?.remainingSeconds, 290)
 		assert.equal(warm?.cachedTokens, 100_000)
 
-		// Threshold for 5m is max(60, 300/3) = 100s
-		assert.equal(getCacheTimerState({ messages, ttl, now: START + 199_000 })?.kind, "warm")
-		assert.equal(getCacheTimerState({ messages, ttl, now: START + 200_000 })?.kind, "expiring")
+		// Threshold for 5m is 300/4 = 75s left
+		assert.equal(getCacheTimerState({ messages, ttl, now: START + 224_000 })?.kind, "warm")
+		assert.equal(getCacheTimerState({ messages, ttl, now: START + 225_000 })?.kind, "expiring")
 
 		const cold = getCacheTimerState({ messages, ttl, now: START + 300_000, ...prices })
 		assert.equal(cold?.kind, "cold")
