@@ -1,0 +1,2 @@
+export const MULTI_SELECT_MIN_OPTIONS = 2
+export const MULTI_SELECT_MAX_OPTIONS = 10

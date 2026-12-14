@@ -3,13 +3,13 @@ import { Task } from "@core/task"
 import type { ClineMessage } from "@shared/ExtensionMessage"
 import { describe, it } from "mocha"
 
-function createPendingQuestion() {
+function createPendingQuestion(options = ["Unit", "Integration", "Lint"]) {
 	const messages: ClineMessage[] = [
 		{
 			ts: 1,
 			type: "ask",
 			ask: "followup",
-			text: JSON.stringify({ question: "Which checks?", multiSelectId: "active", options: ["Unit", "Integration", "Lint"] }),
+			text: JSON.stringify({ question: "Which checks?", multiSelectId: "active", options }),
 		},
 	]
 	const taskState = { lastMessageTs: 1, abort: false, askResponse: undefined, askResponseText: undefined }
@@ -45,5 +45,24 @@ describe("Task.submitMultiSelectAnswer", () => {
 		taskState.lastMessageTs = 2
 		await assert.rejects(submit("active", [0]))
 		assert.equal(taskState.askResponse, undefined)
+	})
+	it("accepts all 1,023 nonempty combinations of ten choices in display order", async () => {
+		const options = Array.from({ length: 10 }, (_, i) => `Option ${i}`)
+		for (let mask = 1; mask < 1 << 10; mask++) {
+			const { task, taskState } = createPendingQuestion(options)
+			const indices = options
+				.map((_, i) => i)
+				.filter((i) => mask & (1 << i))
+				.reverse()
+			await task.submitMultiSelectAnswer(JSON.stringify({ id: "active", indices }))
+			assert.deepEqual(JSON.parse(taskState.askResponseText!), { selected: options.filter((_, i) => mask & (1 << i)) })
+		}
+	})
+
+	it("rejects invalid indices for ten choices", async () => {
+		const { task } = createPendingQuestion(Array.from({ length: 10 }, (_, i) => `Option ${i}`))
+		for (const indices of [[], [-1], [10], [0, 0], [0.5], ["9"]]) {
+			await assert.rejects(task.submitMultiSelectAnswer(JSON.stringify({ id: "active", indices })))
+		}
 	})
 })

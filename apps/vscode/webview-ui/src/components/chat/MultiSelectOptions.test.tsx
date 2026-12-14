@@ -53,4 +53,40 @@ describe("MultiSelectOptions", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Submit" }))
 		expect(askResponse).toHaveBeenCalledTimes(2)
 	})
+	it("renders ten choices and submits independently selected indices", () => {
+		const choices = Array.from({ length: 10 }, (_, i) => `Option ${i + 1}`)
+		render(<MultiSelectOptions id="ten" isActive options={choices} />)
+		const submit = screen.getByRole("button", { name: "Submit" })
+		expect(submit).toBeDisabled()
+		for (const choice of choices) fireEvent.click(screen.getByLabelText(choice))
+		expect(screen.getAllByRole("checkbox")).toHaveLength(10)
+		fireEvent.click(screen.getByLabelText("Option 5"))
+		expect(submit).toBeEnabled()
+		fireEvent.click(submit)
+		expect(askResponse).toHaveBeenCalledWith(
+			expect.objectContaining({ text: JSON.stringify({ id: "ten", indices: [0, 1, 2, 3, 5, 6, 7, 8, 9] }) }),
+		)
+	})
+
+	it("retains the tenth selection after a failed request", async () => {
+		askResponse.mockRejectedValueOnce(new Error("Request failed"))
+		const choices = Array.from({ length: 10 }, (_, i) => `Option ${i + 1}`)
+		render(<MultiSelectOptions id="ten" isActive options={choices} />)
+		fireEvent.click(screen.getByLabelText("Option 10"))
+		fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+		await screen.findByRole("alert")
+		expect(screen.getByLabelText("Option 10")).toBeChecked()
+		fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+		expect(askResponse).toHaveBeenLastCalledWith(
+			expect.objectContaining({ text: JSON.stringify({ id: "ten", indices: [9] }) }),
+		)
+	})
+
+	it("restores completed ten-choice answers as disabled", () => {
+		const choices = Array.from({ length: 10 }, (_, i) => `Option ${i + 1}`)
+		render(<MultiSelectOptions id="ten" isActive={false} options={choices} selectedOptions={[choices[0], choices[9]]} />)
+		expect(screen.getByLabelText("Option 10")).toBeChecked()
+		for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).toBeDisabled()
+		expect(screen.queryByRole("button", { name: "Submit" })).toBeNull()
+	})
 })

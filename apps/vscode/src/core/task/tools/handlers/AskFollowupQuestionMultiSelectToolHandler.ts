@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { showSystemNotification } from "@integrations/notifications"
 import type { ClineAskQuestion } from "@shared/ExtensionMessage"
+import { MULTI_SELECT_MAX_OPTIONS, MULTI_SELECT_MIN_OPTIONS } from "@shared/multiSelectQuestion"
 import { ClineDefaultTool } from "@shared/tools"
 import { HostProvider } from "@/hosts/host-provider"
 import { ClineClient } from "@/shared/cline"
@@ -34,8 +35,8 @@ export class AskFollowupQuestionMultiSelectToolHandler implements IToolHandler {
 			const parsed: unknown = JSON.parse(block.params.options ?? "null")
 			if (
 				!Array.isArray(parsed) ||
-				parsed.length < 2 ||
-				parsed.length > 5 ||
+				parsed.length < MULTI_SELECT_MIN_OPTIONS ||
+				parsed.length > MULTI_SELECT_MAX_OPTIONS ||
 				!parsed.every((option) => typeof option === "string" && option.trim().length > 0)
 			) {
 				throw new Error("Invalid options")
@@ -46,7 +47,9 @@ export class AskFollowupQuestionMultiSelectToolHandler implements IToolHandler {
 			}
 		} catch {
 			config.taskState.consecutiveMistakeCount++
-			return formatResponse.toolError("Provide two to five distinct, nonblank answer options as a JSON array.")
+			return formatResponse.toolError(
+				`Provide ${MULTI_SELECT_MIN_OPTIONS} to ${MULTI_SELECT_MAX_OPTIONS} distinct, nonblank answer options as a JSON array.`,
+			)
 		}
 
 		config.taskState.consecutiveMistakeCount = 0
