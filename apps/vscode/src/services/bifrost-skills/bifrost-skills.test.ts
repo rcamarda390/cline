@@ -194,8 +194,12 @@ describe("Bifrost skill installer", () => {
 			async () => zipResponse([manifestFile, [script, "#!/bin/sh\\necho ok\\n"]], undefined, script),
 			() => installBifrostSkill(base, id, "install", getLocation),
 		)
-		const mode = (await fs.stat(path.join(location.root, script))).mode & 0o777
-		assert.equal(mode, 0o700)
+		const installedScript = path.join(location.root, script)
+		assert.equal(await fs.readFile(installedScript, "utf8"), "#!/bin/sh\\necho ok\\n")
+		if (process.platform !== "win32") {
+			const mode = (await fs.stat(installedScript)).mode & 0o777
+			assert.equal(mode, 0o700)
+		}
 	})
 
 	it("protects enterprise, workspace, and hand-installed skills before downloading", async () => {
