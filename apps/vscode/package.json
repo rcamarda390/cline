@@ -2,7 +2,7 @@
 	"name": "claude-dev",
 	"displayName": "Cline",
 	"description": "Autonomous coding agent right in your IDE, capable of creating/editing files, running commands, using the browser, and more with your permission every step of the way.",
-	"version": "4.0.13-patched-v40",
+	"version": "4.0.13-patched-v41",
 	"icon": "assets/icons/icon.png",
 	"engines": {
 		"vscode": "^1.84.0"
@@ -374,6 +374,18 @@
 		"configuration": {
 			"title": "Cline",
 			"properties": {
+				"cline.bifrostSkills.baseUrl": {
+					"type": "string",
+					"scope": "machine",
+					"default": "",
+					"description": "Base URL for the Bifrost Skills marketplace, including any reverse proxy path. Use HTTPS or loopback HTTP."
+				},
+				"cline.bifrostSkills.allowOfflineRequests": {
+					"type": "boolean",
+					"scope": "machine",
+					"default": false,
+					"description": "Allow explicit Browse, Refresh, Install, and Update requests to the configured Bifrost Skills marketplace while Cline offline mode is enabled."
+				},
 				"cline.offlineMode": {
 					"type": "boolean",
 					"default": false,
@@ -464,6 +476,7 @@
 		"@types/sinon": "^21.0.0",
 		"@types/turndown": "^5.0.5",
 		"@types/vscode": "1.84.0",
+		"@types/yauzl": "3.4.0",
 		"@vscode/test-cli": "^0.0.12",
 		"@vscode/test-electron": "^2.5.2",
 		"@vscode/vsce": "^3.6.0",
@@ -586,6 +599,7 @@
 		"uuid": "^11.1.0",
 		"vscode-uri": "^3.1.0",
 		"web-tree-sitter": "^0.22.6",
+		"yauzl": "3.4.0",
 		"zod": "^3.24.2"
 	},
 	"overrides": {

@@ -47,6 +47,8 @@ export class HostProvider {
 	// The absolute file system path where the extension can store global state.
 	globalStorageFsPath: string
 
+	getBifrostSkillsConfiguration?: () => { baseUrl?: string; allowOffline?: boolean }
+
 	// Private constructor to enforce singleton pattern
 	private constructor(
 		createWebviewProvider: WebviewProviderCreator,
