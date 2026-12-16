@@ -20,13 +20,13 @@ const manifest = "---\nname: example\ndescription: Example instructions\n---\nRe
 const manifestFile = [`${id}/SKILL.md`, manifest] as const
 const referenceFile = `${id}/references/guide.md`
 
-async function zipResponse(files: Array<readonly [string, string]>, symlink?: string): Promise<Response> {
+async function zipResponse(files: Array<readonly [string, string]>, symlink?: string, executable?: string): Promise<Response> {
 	const archive = archiver("zip")
 	const output = new PassThrough()
 	const chunks: Buffer[] = []
 	archive.on("error", (error: Error) => output.destroy(error))
 	archive.pipe(output)
-	for (const [name, content] of files) archive.append(content, { name })
+	for (const [name, content] of files) archive.append(content, { name, ...(name === executable ? { mode: 0o755 } : {}) })
 	if (symlink) archive.symlink(symlink, "../outside")
 	const finished = archive.finalize()
 	for await (const chunk of output) chunks.push(chunk)
@@ -186,6 +186,16 @@ describe("Bifrost skill installer", () => {
 		assert.equal(await fs.readFile(skillPath, "utf8"), manifest)
 		assert.equal(await fs.readFile(referencePath, "utf8"), "second revision")
 		assert.deepEqual(await fs.readdir(location.root), [id])
+	})
+
+	it("preserves only owner-execute for executable attachments", async () => {
+		const script = `${id}/scripts/check.sh`
+		await mockFetchForTesting(
+			async () => zipResponse([manifestFile, [script, "#!/bin/sh\\necho ok\\n"]], undefined, script),
+			() => installBifrostSkill(base, id, "install", getLocation),
+		)
+		const mode = (await fs.stat(path.join(location.root, script))).mode & 0o777
+		assert.equal(mode, 0o700)
 	})
 
 	it("protects enterprise, workspace, and hand-installed skills before downloading", async () => {
