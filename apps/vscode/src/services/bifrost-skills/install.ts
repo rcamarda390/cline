@@ -83,7 +83,8 @@ async function extractSkill(archive: string, staging: string, id: string): Promi
 			const directory = entry.fileName.endsWith("/")
 			const name = directory ? entry.fileName.slice(0, -1) : entry.fileName
 			const segments = name.split("/")
-			const unixType = (entry.externalFileAttributes >>> 16) & 0o170000
+			const unixMode = entry.externalFileAttributes >>> 16
+			const unixType = unixMode & 0o170000
 			if (
 				segments[0] !== id ||
 				segments.length > 32 ||
@@ -122,7 +123,10 @@ async function extractSkill(archive: string, staging: string, id: string): Promi
 			}
 			await fs.mkdir(path.dirname(destination), { recursive: true })
 			const contents = await zip.openReadStreamPromise(entry)
-			await pipeline(contents, createWriteStream(destination, { flags: "wx", mode: 0o600 }))
+			// Preserve only owner-execute from a regular ZIP entry. Attachments may be scripts,
+			// while group/other permissions and special bits must never be imported.
+			const mode = 0o600 | (unixMode & 0o100 ? 0o100 : 0)
+			await pipeline(contents, createWriteStream(destination, { flags: "wx", mode }))
 		}
 	} finally {
 		if (zip.isOpen) {
