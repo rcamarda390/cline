@@ -85,6 +85,12 @@ service FileService {
   // Refreshes all skill toggles (discovers skills and their enabled state)
   rpc refreshSkills(EmptyRequest) returns (RefreshedSkills);
 
+  // Fetches the configured Bifrost skills catalog on explicit request.
+  rpc listBifrostSkills(EmptyRequest) returns (BifrostSkillsCatalog);
+
+  // Installs or updates an individual skill from the configured Bifrost endpoint.
+  rpc installBifrostSkill(BifrostSkillRequest) returns (RefreshedSkills);
+
   // Toggles a skill on or off
   rpc toggleSkill(ToggleSkillRequest) returns (SkillsToggles);
 
@@ -343,4 +349,27 @@ message DeleteSkillRequest {
   Metadata metadata = 1;
   string skill_path = 2; // Path to the skill directory
   bool is_global = 3; // Whether this is a global or workspace skill
+}
+
+message BifrostSkillEntry {
+  string id = 1;
+  string description = 2;
+  string served_version = 3;
+  bool managed = 4;
+  optional string blocked_reason = 5;
+}
+
+message BifrostSkillsCatalog {
+  repeated BifrostSkillEntry skills = 1;
+}
+
+enum BifrostSkillAction {
+  BIFROST_SKILL_ACTION_UNSPECIFIED = 0;
+  BIFROST_SKILL_ACTION_INSTALL = 1;
+  BIFROST_SKILL_ACTION_UPDATE = 2;
+}
+
+message BifrostSkillRequest {
+  string id = 1;
+  BifrostSkillAction action = 2;
 }

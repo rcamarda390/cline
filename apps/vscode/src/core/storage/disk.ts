@@ -179,7 +179,7 @@ export async function ensureHooksDirectoryExists(): Promise<string> {
 /**
  * Returns the global skills directory path (~/.cline/skills) without creating it.
  */
-function getClineSkillsDirectoryPath(): string {
+export function getClineSkillsDirectoryPath(): string {
 	return path.join(getClineHomePath(), "skills");
 }
 

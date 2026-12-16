@@ -2,6 +2,7 @@ import { EmptyRequest } from "@shared/proto/cline/common"
 import {
 	ClineRulesToggles,
 	RefreshedRules,
+	RefreshedSkills,
 	RuleScope,
 	SkillInfo,
 	ToggleAgentsRuleRequest,
@@ -20,6 +21,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { FileServiceClient } from "@/services/grpc-client"
 import { isMacOSOrLinux } from "@/utils/platformUtils"
+import BifrostSkillsBrowser from "./BifrostSkillsBrowser"
 import HookRow from "./HookRow"
 import NewRuleRow from "./NewRuleRow"
 import RuleRow from "./RuleRow"
@@ -58,6 +60,13 @@ const ClineRulesToggleModal: React.FC = () => {
 	>([])
 	const [globalSkills, setGlobalSkills] = useState<SkillInfo[]>([])
 	const [localSkills, setLocalSkills] = useState<SkillInfo[]>([])
+	const skillsRevision = useRef(0)
+
+	const applyBifrostSkills = (response: RefreshedSkills) => {
+		skillsRevision.current++
+		setGlobalSkills(response.globalSkills)
+		setLocalSkills(response.localSkills)
+	}
 
 	const isWindows = !isMacOSOrLinux()
 	const [isVisible, setIsVisible] = useState(false)
@@ -164,10 +173,11 @@ const ClineRulesToggleModal: React.FC = () => {
 
 		const refreshSkills = () => {
 			if (isCancelled) return
+			const revision = skillsRevision.current
 
 			FileServiceClient.refreshSkills({} as EmptyRequest)
 				.then((response) => {
-					if (!isCancelled) {
+					if (!isCancelled && revision === skillsRevision.current) {
 						setGlobalSkills(response.globalSkills || [])
 						setLocalSkills(response.localSkills || [])
 					}
@@ -782,6 +792,7 @@ const ClineRulesToggleModal: React.FC = () => {
 							</>
 						) : currentView === "skills" ? (
 							<>
+								<BifrostSkillsBrowser onSkillsChanged={applyBifrostSkills} />
 								{/* Enterprise Skills Section (remote) */}
 								{globalSkills.some((s) => s.path.startsWith("remote:")) && (
 									<div className="mb-3">

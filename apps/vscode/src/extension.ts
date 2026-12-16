@@ -624,7 +624,7 @@ function setupHostProvider(context: ExtensionContext) {
 		// In regular desktop VS Code, use the vscode:// URI protocol handler directly.
 		return callbackUri.toString(true)
 	}
-	HostProvider.initialize(
+	const host = HostProvider.initialize(
 		createWebview,
 		createDiffView,
 		createCommentReview,
@@ -636,6 +636,13 @@ function setupHostProvider(context: ExtensionContext) {
 		context.extensionUri.fsPath,
 		context.globalStorageUri.fsPath,
 	)
+	host.getBifrostSkillsConfiguration = () => {
+		const config = vscode.workspace.getConfiguration("cline")
+		return {
+			baseUrl: config.inspect<string>("bifrostSkills.baseUrl")?.globalValue,
+			allowOffline: config.inspect<boolean>("bifrostSkills.allowOfflineRequests")?.globalValue,
+		}
+	}
 }
 
 function getUriPath(url: string): string | undefined {
