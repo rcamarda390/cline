@@ -11,6 +11,7 @@ export interface BifrostSkill {
 }
 
 const prefix = "bifrost-"
+const reservedSkillIds = new Set(["all-skills", "all", "claude-code", "codex"])
 const catalogPath = "api/skills/serve/claude-code/.claude-plugin/marketplace.json"
 const unsafeUrlPath = /%(?:2f|5c|25|2e)/i
 const windowsDeviceName = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i
@@ -26,7 +27,7 @@ export function isPortablePathSegment(segment: string): boolean {
 }
 
 export function isBifrostSkillId(id: string): boolean {
-	return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && id.length <= 64 && id !== "all-skills" && isPortablePathSegment(id)
+	return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && id.length <= 64 && !reservedSkillIds.has(id) && isPortablePathSegment(id)
 }
 
 export function resolveBifrostSkillsBase(raw: unknown, offline: boolean, allowOffline: unknown): URL {

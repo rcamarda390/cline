@@ -8,8 +8,9 @@ import { parseYamlFrontmatter } from "@/core/context/instructions/user-instructi
 import { downloadBifrostResponse, isBifrostSkillId, isPortablePathSegment } from "./catalog"
 
 const provenanceFile = ".cline-bifrost.json"
-const maxDownload = 16 * 1024 * 1024
-const maxExtracted = 64 * 1024 * 1024
+// Bifrost allows an individual attachment up to 50 MiB.
+const maxDownload = 64 * 1024 * 1024
+const maxExtracted = 128 * 1024 * 1024
 const maxEntries = 1024
 
 type SkillAction = "install" | "update"

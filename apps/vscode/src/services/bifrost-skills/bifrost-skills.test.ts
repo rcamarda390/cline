@@ -40,6 +40,7 @@ describe("Bifrost skills catalog", () => {
 			{ name: "bifrost-example", description: "Example", version: "1.2.3", source: "https://ignored.example/" },
 			{ name: "bifrost-bifrost-tool", description: "Tool", version: "2.1.0" },
 			{ name: "bifrost-all-skills", description: "Aggregate", version: "0.0.0" },
+			{ name: "bifrost-all", description: "Reserved route", version: "1.0.0" },
 			{ name: "bifrost-example", description: "Duplicated", version: "9.0.0" },
 			{ name: "bifrost-../bad", description: "Bad", version: "1.0.0" },
 			{ name: "missing-prefix", description: "Bad", version: "1.0.0" },
@@ -190,6 +191,7 @@ describe("Bifrost skill installer", () => {
 	it("protects enterprise, workspace, and hand-installed skills before downloading", async () => {
 		const fetchMock = sinon.stub().rejects(new Error("Unexpected request"))
 		await mockFetchForTesting(fetchMock, async () => {
+			await assert.rejects(() => installBifrostSkill(base, "all", "install", getLocation), /Invalid Bifrost skill/)
 			location.enterpriseNames = [id]
 			await assert.rejects(() => installBifrostSkill(base, id, "install", getLocation), /enterprise skill/)
 			location.enterpriseNames = []
