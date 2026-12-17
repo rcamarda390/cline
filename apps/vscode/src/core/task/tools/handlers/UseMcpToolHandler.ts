@@ -34,28 +34,36 @@ export function formatMcpToolResultText(toolResult: McpToolCallResponse | undefi
 			const { blob: _blob, ...rest } = item.resource
 			return JSON.stringify(rest, null, 2)
 		}
-		return stringifyWithoutBinary(item)
+		return stringifyJson(omitBlockBinary(item))
 	})
 	let text = parts.filter(Boolean).join("\n\n")
 	// Servers should mirror structuredContent in a text block; use it only when nothing else describes the result.
 	if (!text && toolResult?.structuredContent !== undefined) {
-		text = stringifyWithoutBinary(toolResult.structuredContent)
+		// Structured output is arbitrary JSON: keep it as-is (fields named data/blob are real results here).
+		text = stringifyJson(toolResult.structuredContent)
 	}
 	return (toolResult?.isError ? "Error:\n" : "") + text || "(No response)"
 }
 
-function stringifyWithoutBinary(value: unknown): string {
+/** Replaces the base64 payload fields MCP content blocks carry (`data` on image/audio-style blocks, `resource.blob`). */
+function omitBlockBinary(item: any): unknown {
+	if (!item || typeof item !== "object") {
+		return item
+	}
+	const omit = (field: string) => `[omitted ${field.length} characters of base64 data]`
+	const copy = { ...item }
+	if (typeof copy.data === "string") {
+		copy.data = omit(copy.data)
+	}
+	if (copy.resource && typeof copy.resource === "object" && typeof copy.resource.blob === "string") {
+		copy.resource = { ...copy.resource, blob: omit(copy.resource.blob) }
+	}
+	return copy
+}
+
+function stringifyJson(value: unknown): string {
 	try {
-		return (
-			JSON.stringify(
-				value,
-				(key, field) =>
-					(key === "data" || key === "blob") && typeof field === "string"
-						? `[omitted ${field.length} characters of base64 data]`
-						: field,
-				2,
-			) ?? ""
-		)
+		return JSON.stringify(value, null, 2) ?? ""
 	} catch {
 		return "[MCP content could not be serialized]"
 	}
