@@ -139,6 +139,8 @@ export type McpToolCallResponse = {
 				mimeType?: string
 		  }
 	>
+	/** MCP 2025-06-18 structured tool output, passed through from the SDK result. */
+	structuredContent?: Record<string, unknown>
 	isError?: boolean
 }
 

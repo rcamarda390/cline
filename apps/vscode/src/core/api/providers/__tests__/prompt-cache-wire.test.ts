@@ -3,6 +3,7 @@ import { bedrockModels } from "@shared/api"
 import should from "should"
 import type { ClineStorageMessage } from "@/shared/messages/content"
 import { mockFetchForTesting } from "@/shared/net"
+import { captureBedrockWire, WIRE_SYSTEM_PROMPT, WireCaptured } from "@/test/provider-wire"
 import { AnthropicHandler } from "../anthropic"
 import { AwsBedrockHandler, type AwsBedrockHandlerOptions } from "../bedrock"
 
@@ -13,10 +14,8 @@ import { AwsBedrockHandler, type AwsBedrockHandlerOptions } from "../bedrock"
  * Credentials and keys are synthetic.
  */
 
-const SYSTEM = "You are Cline. SYSTEM_PROMPT_SENTINEL"
+const SYSTEM = WIRE_SYSTEM_PROMPT
 const PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
-
-class WireCaptured extends Error {}
 
 /** An autonomous Cline tool loop: every tool result is a user-role message, as Cline stores them. */
 function buildAgentLoop(iterations: number): ClineStorageMessage[] {
@@ -89,35 +88,6 @@ function buildAgentLoop(iterations: number): ClineStorageMessage[] {
 
 /** Indices of user-role messages in a serialized message list. */
 const userIndices = (wireMessages: any[]) => wireMessages.flatMap((message, index) => (message.role === "user" ? [index] : []))
-
-async function captureBedrockWire(options: Partial<AwsBedrockHandlerOptions>, messages: ClineStorageMessage[]): Promise<any> {
-	const handler = new AwsBedrockHandler({ awsRegion: "us-gov-west-1", awsAuthentication: "credentials", ...options })
-	let body: string | undefined
-	handler["getBedrockClient"] = async () =>
-		new BedrockRuntimeClient({
-			region: "us-gov-west-1",
-			maxAttempts: 1,
-			credentials: { accessKeyId: "AKIASYNTHETICTEST000", secretAccessKey: "synthetic-secret-for-tests" },
-			requestHandler: {
-				handle: async (request: { body?: unknown }) => {
-					body =
-						typeof request.body === "string" ? request.body : Buffer.from(request.body as Uint8Array).toString("utf8")
-					throw new WireCaptured("captured")
-				},
-			} as any,
-		})
-	try {
-		for await (const _ of handler.createMessage(SYSTEM, messages)) {
-			// drain
-		}
-	} catch (error) {
-		if (!(error instanceof WireCaptured)) {
-			throw error
-		}
-	}
-	should.exist(body, "no Bedrock request was serialized")
-	return JSON.parse(body as string)
-}
 
 const bedrockCachePoints = (wire: any) => [
 	...(wire.system ?? []).filter((block: any) => block.cachePoint),

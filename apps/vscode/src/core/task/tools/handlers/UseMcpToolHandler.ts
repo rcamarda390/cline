@@ -2,6 +2,7 @@ import type { ToolUse } from "@core/assistant-message"
 import { discoverAvailableSkills } from "@core/context/instructions/user-instructions/skills"
 import { formatResponse } from "@core/prompts/responses"
 import { ClineAsk, ClineAskUseMcpServer } from "@shared/ExtensionMessage"
+import type { McpToolCallResponse } from "@shared/mcp"
 import { isToolInEffectiveSet, resolveEffectiveMcpTools, resolveMcpToolAvailability } from "@shared/mcpToolPolicy"
 import { getSkillMcpToolDeclarations } from "@shared/skills"
 import { getAggregateSkillMcpPolicy } from "../../skillMcpPolicy"
@@ -14,6 +15,51 @@ import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
 import { ToolResultUtils } from "../utils/ToolResultUtils"
+
+/**
+ * Text the model sees for an MCP tool result (images are passed separately). Text and embedded
+ * resources keep their existing format. Other content (resource_link, audio, newer types) and a
+ * structuredContent-only result are kept as JSON instead of being dropped, with base64 payloads
+ * omitted; the caller's truncateContent still bounds the total size.
+ */
+export function formatMcpToolResultText(toolResult: McpToolCallResponse | undefined): string {
+	const parts: string[] = (toolResult?.content ?? []).map((item: any) => {
+		if (item.type === "text") {
+			return item.text
+		}
+		if (item.type === "image") {
+			return ""
+		}
+		if (item.type === "resource") {
+			const { blob: _blob, ...rest } = item.resource
+			return JSON.stringify(rest, null, 2)
+		}
+		return stringifyWithoutBinary(item)
+	})
+	let text = parts.filter(Boolean).join("\n\n")
+	// Servers should mirror structuredContent in a text block; use it only when nothing else describes the result.
+	if (!text && toolResult?.structuredContent !== undefined) {
+		text = stringifyWithoutBinary(toolResult.structuredContent)
+	}
+	return (toolResult?.isError ? "Error:\n" : "") + text || "(No response)"
+}
+
+function stringifyWithoutBinary(value: unknown): string {
+	try {
+		return (
+			JSON.stringify(
+				value,
+				(key, field) =>
+					(key === "data" || key === "blob") && typeof field === "string"
+						? `[omitted ${field.length} characters of base64 data]`
+						: field,
+				2,
+			) ?? ""
+		)
+	} catch {
+		return "[MCP content could not be serialized]"
+	}
+}
 
 export class UseMcpToolHandler implements IFullyManagedTool {
 	readonly name = ClineDefaultTool.MCP_USE
@@ -192,21 +238,7 @@ export class UseMcpToolHandler implements IFullyManagedTool {
 					.filter((item: any) => item.type === "image")
 					.map((item: any) => `data:${item.mimeType};base64,${item.data}`) || []
 
-			let toolResultText =
-				(toolResult?.isError ? "Error:\n" : "") +
-					toolResult?.content
-						.map((item: any) => {
-							if (item.type === "text") {
-								return item.text
-							}
-							if (item.type === "resource") {
-								const { blob: _blob, ...rest } = item.resource
-								return JSON.stringify(rest, null, 2)
-							}
-							return ""
-						})
-						.filter(Boolean)
-						.join("\n\n") || "(No response)"
+			let toolResultText = formatMcpToolResultText(toolResult)
 
 			// webview extracts images from the text response to display in the UI
 			const toolResultToDisplay = toolResultText + toolResultImages?.map((image: any) => `\n\n${image}`).join("")
