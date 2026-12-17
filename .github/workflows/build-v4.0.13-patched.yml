@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PATCH_VERSION: 4.0.13-patched-v42
+  PATCH_VERSION: 4.0.13-patched-v43
 jobs:
   build-vsix:
     runs-on: ubuntu-latest
@@ -46,7 +46,7 @@ jobs:
         run: npm run test:webview
       - name: Run hook, prompt, Bedrock and marketplace regressions
         working-directory: apps/vscode
-        run: npx cross-env TS_NODE_PROJECT=./tsconfig.unit-test.json mocha --no-config --require ts-node/register --require tsconfig-paths/register --require ./src/test/requires.ts --timeout 20000 --exit src/test/chat-usability.test.ts src/core/task/__tests__/Task.multiSelectAnswer.test.ts src/core/task/tools/handlers/__tests__/AskFollowupQuestionMultiSelectToolHandler.test.ts src/test/hook-executor.test.ts 'src/core/hooks/__tests__/*.test.ts' 'src/core/prompts/system-prompt/__tests__/*.test.ts' src/core/api/providers/__tests__/bedrock.test.ts src/utils/__tests__/model-utils.test.ts src/test/core/controller/marketplace-filtering.test.ts src/services/bifrost-skills/bifrost-skills.test.ts src/core/context/instructions/user-instructions/__tests__/skills.test.ts src/core/api/providers/__tests__/prompt-cache-wire.test.ts
+        run: npx cross-env TS_NODE_PROJECT=./tsconfig.unit-test.json mocha --no-config --require ts-node/register --require tsconfig-paths/register --require ./src/test/requires.ts --timeout 20000 --exit src/test/chat-usability.test.ts src/core/task/__tests__/Task.multiSelectAnswer.test.ts src/core/task/tools/handlers/__tests__/AskFollowupQuestionMultiSelectToolHandler.test.ts src/test/hook-executor.test.ts 'src/core/hooks/__tests__/*.test.ts' 'src/core/prompts/system-prompt/__tests__/*.test.ts' src/core/api/providers/__tests__/bedrock.test.ts src/utils/__tests__/model-utils.test.ts src/test/core/controller/marketplace-filtering.test.ts src/services/bifrost-skills/bifrost-skills.test.ts src/core/context/instructions/user-instructions/__tests__/skills.test.ts src/core/api/providers/__tests__/prompt-cache-wire.test.ts src/core/context/context-management/__tests__/compaction-tool-results.test.ts src/core/task/tools/handlers/__tests__/UseMcpToolHandler.structuredResults.test.ts
       - name: Check chat scrolling in Chromium
         working-directory: apps/vscode
         run: |
@@ -69,6 +69,9 @@ jobs:
           unzip -t "$VSIX_NAME"
           unzip -p "$VSIX_NAME" extension/package.json | PATCH_VERSION="$PATCH_VERSION" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s); if(p.version !== process.env.PATCH_VERSION) process.exit(1); console.log(JSON.stringify({name:p.name,version:p.version,engines:p.engines}))})'
           sha256sum "$VSIX_NAME" > "$VSIX_NAME.sha256"
+          sha256sum -c "$VSIX_NAME.sha256"
+          cat "$VSIX_NAME.sha256"
+          for f in extension/package.json extension/dist/extension.js extension/webview-ui/build/index.html; do unzip -l "$VSIX_NAME" "$f" > /dev/null || { echo "missing $f"; exit 1; }; done
       - uses: actions/upload-artifact@v4
         with:
           name: cline-${{ env.PATCH_VERSION }}
