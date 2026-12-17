@@ -106,11 +106,13 @@ describe("Skills: descriptions and skill-relative resources", () => {
 	})
 
 	it("handles spaces, Unicode and XML-special characters in the skill path", async () => {
-		const odd = path.join(tmpDir, "shared skills ✓ <a&b>")
+		// `<` and `>` are illegal in Windows file names, so the real directory uses `&` only;
+		// the `<`/`>` escaping is covered with a plain path in the next test.
+		const odd = path.join(tmpDir, "shared skills ✓ a&b")
 		;(disk.getSkillsDirectoriesForScan as sinon.SinonStub).returns([{ path: odd, source: "global" }])
 		const dir = await writeSkill(odd, "ünïcode-skill", "Ünïcödé description")
 		const result = await use("ünïcode-skill")
-		assert.ok(result.includes("&lt;a&amp;b&gt;"), result)
+		assert.ok(result.includes("a&amp;b"), result)
 		assert.equal(skillRootOf(result), dir)
 	})
 
@@ -129,6 +131,9 @@ describe("Skills: descriptions and skill-relative resources", () => {
 			formatSkillRootNote("/a/b/SKILL.md").split("\n")[0],
 			`<skill-root>${path.dirname("/a/b/SKILL.md")}</skill-root>`,
 		)
+		const escaped = formatSkillRootNote(path.join("/skills", "<a&b>", "SKILL.md")).split("\n")[0]
+		assert.ok(escaped.includes("&lt;a&amp;b&gt;"), escaped)
+		assert.ok(!escaped.slice("<skill-root>".length, -"</skill-root>".length).includes("<"), escaped)
 	})
 
 	it("lists multi-line and Unicode descriptions as single prompt lines without loading skill bodies", async () => {
