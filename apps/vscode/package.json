@@ -2,10 +2,16 @@
 	"name": "claude-dev",
 	"displayName": "Cline",
 	"description": "Autonomous coding agent right in your IDE, capable of creating/editing files, running commands, using the browser, and more with your permission every step of the way.",
-	"version": "4.0.13-patched-v43",
+	"version": "4.0.13-patched-v44",
 	"icon": "assets/icons/icon.png",
 	"engines": {
 		"vscode": "^1.84.0"
+	},
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": false,
+			"description": "Cline reads workspace rules, skills, hooks and MCP settings and can run commands in the workspace, so it stays disabled until you trust the workspace."
+		}
 	},
 	"author": {
 		"name": "Cline Bot Inc."

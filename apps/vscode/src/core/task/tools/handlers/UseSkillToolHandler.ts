@@ -1,4 +1,5 @@
 import type { ToolUse } from "@core/assistant-message"
+import * as path from "path"
 import { discoverAvailableSkills, getSkillContent } from "@core/context/instructions/user-instructions/skills"
 import { freezeSkillMcpPolicy, resolveMcpToolAvailability } from "@shared/mcpToolPolicy"
 import { getSkillMcpToolDeclarations, type SkillMetadata } from "@shared/skills"
@@ -10,6 +11,16 @@ import { persistSkillMcpPolicyState } from "../../skillMcpPolicy"
 import type { IPartialBlockHandler, IToolHandler } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
+
+/**
+ * Tells the model where an installed skill lives so files it references (./references/..., scripts/...)
+ * resolve against the skill's own directory rather than the active workspace or worktree. Reading or
+ * running those files still goes through the normal tool approval flow.
+ */
+export function formatSkillRootNote(skillMdPath: string): string {
+	const root = path.dirname(skillMdPath).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+	return `<skill-root>${root}</skill-root>\nResolve relative paths referenced by this skill against <skill-root>, not the workspace.`
+}
 
 export class UseSkillToolHandler implements IToolHandler, IPartialBlockHandler {
 	readonly name = ClineDefaultTool.USE_SKILL
@@ -91,9 +102,7 @@ export class UseSkillToolHandler implements IToolHandler, IPartialBlockHandler {
 
 			await this.snapshotActiveSkillMcpPolicy(config, skillContent)
 
-			const skillDirNote = skillContent.path.startsWith("remote:")
-				? ""
-				: ` You may access other files in the skill directory at: ${skillContent.path.replace(/SKILL\.md$/, "")}`
+			const skillDirNote = skillContent.path.startsWith("remote:") ? "" : `\n${formatSkillRootNote(skillContent.path)}`
 
 			return `# Skill "${skillContent.name}" is now active
 
