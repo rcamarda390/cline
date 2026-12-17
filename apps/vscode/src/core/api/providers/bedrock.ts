@@ -23,7 +23,7 @@ import {
 import { supportsPromptCache1h, withPromptCache1hPricing } from "@shared/cache-ttl"
 import { isOpenaiReasoningEffort, type OpenaiReasoningEffort } from "@shared/storage/types"
 import { isClaudeOpusAdaptiveThinkingModel, resolveClaudeOpusAdaptiveThinking } from "@shared/utils/reasoning-support"
-import { calculateApiCostOpenAI, calculateApiCostQwen } from "@utils/cost"
+import { calculateApiCostAnthropic, calculateApiCostOpenAI, calculateApiCostQwen } from "@utils/cost"
 import { ExtensionRegistryInfo } from "@/registry"
 import type { ClineStorageMessage } from "@/shared/messages/content"
 import { Logger } from "@/shared/services/Logger"
@@ -266,6 +266,7 @@ export class AwsBedrockHandler implements ApiHandler, CacheKeepAliveHandler {
 		if (
 			!this.options.promptCacheKeepWarm ||
 			!this.options.awsBedrockUsePromptCache ||
+			!model.info.supportsPromptCache ||
 			// Only the Claude (Converse) path sets cache points that a ping can refresh.
 			!/claude/i.test(baseModelId) ||
 			isClaudeThinkingEnabled(baseModelId, model.info, this.options.thinkingBudgetTokens, this.options.reasoningEffort)
@@ -878,7 +879,9 @@ export class AwsBedrockHandler implements ApiHandler, CacheKeepAliveHandler {
 							outputTokens,
 							cacheReadTokens: cacheReadInputTokens,
 							cacheWriteTokens: cacheWriteInputTokens,
-							totalCost: calculateApiCostOpenAI(
+							// Converse inputTokens excludes cache reads/writes (total = input + read + write), which is
+							// Anthropic-style accounting; the OpenAI-style formula would subtract the cache tokens twice.
+							totalCost: calculateApiCostAnthropic(
 								modelInfo,
 								inputTokens,
 								outputTokens,
@@ -1149,14 +1152,16 @@ export class AwsBedrockHandler implements ApiHandler, CacheKeepAliveHandler {
 
 		// One TTL for every cache point: 1h entries must precede 5m ones, so mixing is avoided entirely.
 		const cacheTtl = this.isPromptCache1hActive() ? "1h" : undefined
+		// Older Claude models without Bedrock prompt caching must not receive cachePoint blocks.
+		const enableCaching = Boolean(this.options.awsBedrockUsePromptCache && model.info.supportsPromptCache)
 
 		// Apply caching controls to messages if enabled
-		const messagesWithCache = this.options.awsBedrockUsePromptCache
+		const messagesWithCache = enableCaching
 			? this.applyCacheControlToMessages(formattedMessages, lastUserMsgIndex, secondLastMsgUserIndex, cacheTtl)
 			: formattedMessages
 
 		// Prepare system message with caching support
-		const systemMessages = this.prepareSystemMessages(systemPrompt, this.options.awsBedrockUsePromptCache || false, cacheTtl)
+		const systemMessages = this.prepareSystemMessages(systemPrompt, enableCaching, cacheTtl)
 
 		// Get thinking configuration
 		const budget_tokens = this.options.thinkingBudgetTokens || 0
