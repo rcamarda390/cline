@@ -7,7 +7,8 @@ export async function getSkillsSection(_variant: PromptVariant, context: SystemP
 	const skills = context.skills
 	if (!skills || skills.length === 0) return undefined
 
-	const skillsList = skills.map((skill) => `  - "${skill.name}": ${skill.description}`).join("\n")
+	// Multi-line YAML descriptions are collapsed so each skill stays one list item.
+	const skillsList = skills.map((skill) => `  - "${skill.name}": ${skill.description.replace(/\s+/g, " ").trim()}`).join("\n")
 
 	return `SKILLS
 

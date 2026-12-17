@@ -37,7 +37,7 @@ describe("formatMcpToolResultText", () => {
 		const text = formatMcpToolResultText(
 			result([
 				{ type: "audio", mimeType: "audio/wav", data: audio },
-				{ type: "future_block", attachment: { blob: audio, name: "AUDIO_NAME_SENTINEL" } },
+				{ type: "future_block", resource: { uri: "x://a", blob: audio, name: "AUDIO_NAME_SENTINEL" } },
 			]),
 		)
 		text.should.not.containEql(audio)
@@ -50,6 +50,14 @@ describe("formatMcpToolResultText", () => {
 		formatMcpToolResultText(result([{ type: "image", mimeType: "image/png", data: "SU1BR0U=" }])).should.equal(
 			"(No response)",
 		)
+	})
+
+	it("keeps structuredContent fields named data or blob (they are results, not binary)", () => {
+		const structured = { data: "actual query result", nested: { blob: "STRUCTURED_BLOB_SENTINEL" } }
+		const text = formatMcpToolResultText(result([], { structuredContent: structured }))
+		text.should.containEql("actual query result")
+		text.should.containEql("STRUCTURED_BLOB_SENTINEL")
+		text.should.not.containEql("omitted")
 	})
 
 	it("uses structuredContent only when no content describes the result", () => {

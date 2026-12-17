@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from "mocha"
 import sinon from "sinon"
 import { discoverSkills, getAvailableSkills, getSkillContent } from "@/core/context/instructions/user-instructions/skills"
 import * as disk from "@/core/storage/disk"
+import { formatSkillRootNote } from "@/core/task/tools/handlers/UseSkillToolHandler"
 import { mockFetchForTesting } from "@/shared/net"
 import { Logger } from "@/shared/services/Logger"
 import { downloadBifrostResponse, listBifrostCatalog, resolveBifrostSkillsBase } from "./catalog"
@@ -100,6 +101,28 @@ describe("Bifrost skills catalog", () => {
 		}
 	})
 
+	it("reports authentication and network failures without sending credentials", async () => {
+		const seen: RequestInit[] = []
+		await mockFetchForTesting(
+			async (_input, init) => {
+				seen.push(init ?? {})
+				return new Response("denied", { status: 401 })
+			},
+			async () => {
+				await assert.rejects(() => listBifrostCatalog(base), /Bifrost returned HTTP 401/)
+			},
+		)
+		assert.equal(seen[0].credentials, "omit")
+		await mockFetchForTesting(
+			async () => {
+				throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } })
+			},
+			async () => {
+				await assert.rejects(() => listBifrostCatalog(base), /fetch failed/)
+			},
+		)
+	})
+
 	it("follows redirects inside the base directory and blocks escapes", async () => {
 		let requests = 0
 		await mockFetchForTesting(
@@ -186,6 +209,16 @@ describe("Bifrost skill installer", () => {
 		assert.equal(await fs.readFile(skillPath, "utf8"), manifest)
 		assert.equal(await fs.readFile(referencePath, "utf8"), "second revision")
 		assert.deepEqual(await fs.readdir(location.root), [id])
+	})
+
+	it("points the loaded skill at its install directory so its references resolve there", async () => {
+		await install("BIFROST_REFERENCE_SENTINEL")
+		sinon.stub(Logger, "warn")
+		sinon.stub(disk, "getSkillsDirectoriesForScan").returns([{ path: location.root, source: "global" }])
+		const skill = getAvailableSkills(await discoverSkills(directory)).find((s) => s.name === id)
+		const root = formatSkillRootNote(skill?.path ?? "").match(/<skill-root>(.*)<\/skill-root>/)?.[1] ?? ""
+		assert.equal(root, path.join(location.root, id))
+		assert.equal(await fs.readFile(path.resolve(root, "references/guide.md"), "utf8"), "BIFROST_REFERENCE_SENTINEL")
 	})
 
 	it("preserves only owner-execute for executable attachments", async () => {
