@@ -22,6 +22,12 @@ This file is the secret sauce for working effectively in this codebase. It captu
 - When adding new feature flags, see this PR as a reference https://github.com/cline/cline/pull/7566
 - Additional instructions about making requests: @.clinerules/network.md
 
+## Backports & Tool Names
+When checking a newer upstream Cline release to backport, also diff the tool names:
+- Compare `ClineDefaultTool` in `apps/vscode/src/shared/tools.ts` and `DefaultToolNames` in `sdk/packages/core/src/extensions/tools/constants.ts` against the upstream tag. Upstream docs are not reliable for names; read the code.
+- Two vocabularies exist: the 4.0.x extension (this fork) uses legacy names (`ask_followup_question`, `execute_command`, …); CLI 3.x / SDK / upstream 4.1 SDK bundle use SDK names (`ask_question`, `run_commands`, …). Do not rename legacy tools to match the SDK—schemas differ and task history, hooks, auto-approve and prompt variants key on the legacy names.
+- Any added, removed or renamed tool: update `docs/agent-instructions/cline-tool-names.md`, fix tool names in backported prompt/skill text for the runtime it targets, and give the user a worklab handoff to update the internal Cline SKILLS.
+
 ## gRPC/Protobuf Communication
 The extension and webview communicate via gRPC-like protocol over VS Code message passing.
 
